@@ -1,8 +1,9 @@
 // Servidor do app: guarda as reservas no banco (D1) e entrega as telas (pasta public).
 
 import {
-  RULES, addDays, checkBooking, isDate, normalizeFloor, normalizeName, nowIn, samePerson,
+  RULES, addDays, checkBooking, isDate, nowIn, samePerson,
 } from '../public/rules.js';
+import { login, logout, readCredentials, register, userFromToken } from './auth.js';
 
 export default {
   async fetch(request, env) {
@@ -24,6 +25,22 @@ async function route(request, env, url) {
   const path = url.pathname;
   const tz = env.TIMEZONE || RULES.timezone;
 
+  if (path === '/api/register' && method === 'POST') {
+    const r = await register(env, readCredentials(await readJson(request)));
+    return json(r.body, r.status);
+  }
+  if (path === '/api/login' && method === 'POST') {
+    const r = await login(env, readCredentials(await readJson(request)));
+    return json(r.body, r.status);
+  }
+  if (path === '/api/logout' && method === 'POST') {
+    await logout(env, tokenOf(request));
+    return json({ ok: true });
+  }
+
+  // Daqui para baixo, só quem entrou com senha.
+  const person = await personOf(request, env);
+
   if (path === '/api/bookings' && method === 'GET') {
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to') || from;
@@ -35,7 +52,6 @@ async function route(request, env, url) {
   }
 
   if (path === '/api/bookings' && method === 'POST') {
-    const person = personOf(request);
     const body = await readJson(request);
     const first = { day: String(body.day || ''), start: Number(body.start), end: Number(body.end) };
     const weeks = Math.min(Math.max(Math.trunc(Number(body.repeat_weeks)) || 1, 1), RULES.maxRepeatWeeks);
@@ -71,7 +87,6 @@ async function route(request, env, url) {
   const match = path.match(/^\/api\/bookings\/(\d+)$/);
   if (match && (method === 'DELETE' || method === 'PUT')) {
     // Cada pessoa só mexe nas próprias reservas.
-    const person = personOf(request);
     const row = await env.DB.prepare('SELECT * FROM bookings WHERE id = ?').bind(Number(match[1])).first();
     if (!row) throw new HttpError(404, 'Essa reserva não existe mais.');
     const booking = rowToBooking(row);
@@ -124,13 +139,15 @@ function rowToBooking(row) {
   };
 }
 
-// O app manda quem é a pessoa nos cabeçalhos (nome e andar digitados na entrada).
-function personOf(request) {
-  const decode = (v) => { try { return decodeURIComponent(v || ''); } catch { return ''; } };
-  const name = normalizeName(decode(request.headers.get('X-Nome')));
-  const floor = normalizeFloor(decode(request.headers.get('X-Andar')));
-  if (!name || !floor) throw new HttpError(401, 'Entre com seu nome e andar.');
-  return { name, floor };
+function tokenOf(request) {
+  return (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+}
+
+// Quem é a pessoa: vem da sessão criada ao entrar com a senha.
+async function personOf(request, env) {
+  const user = await userFromToken(env, tokenOf(request));
+  if (!user) throw new HttpError(401, 'Entre com seu nome, andar e senha.');
+  return { name: user.name, floor: user.floor };
 }
 
 async function readJson(request) {
