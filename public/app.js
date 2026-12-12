@@ -1,7 +1,7 @@
 // Telas do app de reserva da quadra.
 
 import {
-  RULES, MONTHS, WEEKDAYS, WEEKDAYS_SHORT, addDays, checkBooking, fmtDuration, fmtFloor, fmtTime,
+  RULES, MONTHS, WEEKDAYS, WEEKDAYS_SHORT, addDays, seriesDays, checkBooking, fmtDuration, fmtFloor, fmtTime,
   isWeekend, maxMinutesFor, mondayOf, normalizeFloor, normalizeName, nowIn, samePerson, weekdayOf,
 } from './rules.js';
 
@@ -50,6 +50,14 @@ function relativeDay(day) {
   if (day === addDays(state.now.day, 1)) return 'amanhã';
   return dayLabel(day).toLowerCase();
 }
+
+// "toda segunda", "todo sábado", "todo domingo"
+function everyWeekday(day) {
+  const w = weekdayOf(day);
+  return `${w === 0 || w === 6 ? 'todo' : 'toda'} ${WEEKDAYS[w].toLowerCase()}`;
+}
+
+function cap(text) { return text[0].toUpperCase() + text.slice(1); }
 
 function shortDate(day) {
   return `${Number(day.slice(8))}/${day.slice(5, 7)}`;
@@ -105,7 +113,7 @@ function neededRange() {
     const mon = mondayOf(state.day);
     return [mon, addDays(mon, 6)];
   }
-  if (state.tab === 'minhas') return [state.now.day, addDays(state.now.day, RULES.maxRepeatWeeks * 7)];
+  if (state.tab === 'minhas') return [state.now.day, addDays(state.now.day, 400)];
   return [state.now.day, state.now.day];
 }
 
@@ -167,7 +175,7 @@ function renderLogin() {
     <section class="login">
       <div class="court-art"><div class="lines"></div><div class="net-line"></div><span class="ball"></span></div>
       <button class="btn ghost small" type="button" data-back style="margin-bottom:16px">← Voltar para a agenda</button>
-      <h1>${state.pending ? 'Entre para reservar' : 'Entrar'}</h1>
+      <h1>${state.pending ? 'Entre para reservar' : 'Quadra La Rochelle'}</h1>
       <p class="lead">A agenda é aberta para todos. Para reservar, alterar ou cancelar, entre com seu nome, andar e senha.</p>
       <div class="seg" role="tablist">
         <button type="button" role="tab" data-mode="login" aria-selected="${!first}">Já tenho senha</button>
@@ -307,10 +315,9 @@ function renderAgenda() {
     const slots = Array.from({ length: rows }, (_, i) => {
       const start = RULES.openMin + i * RULES.slotMin;
       const past = d < state.now.day || (d === state.now.day && start + RULES.slotMin <= state.now.min);
-      const tooFar = d > addDays(state.now.day, RULES.daysAhead);
       const cls = start % 60 === 0 ? 'slot hour' : 'slot';
       return `<button type="button" class="${cls}" style="top:calc(var(--row) * ${i})" data-day="${d}" data-start="${start}"
-        ${past || tooFar ? 'disabled' : ''} aria-label="Reservar ${fmtTime(start)}"></button>`;
+        ${past ? 'disabled' : ''} aria-label="Reservar ${fmtTime(start)}"></button>`;
     }).join('');
     const blocks = byDay(d).map((b) => {
       const top = (b.start - RULES.openMin) / RULES.slotMin;
@@ -338,7 +345,7 @@ function renderAgenda() {
   const updated = state.loading ? 'carregando…' : 'ao vivo';
 
   app.innerHTML = `
-    ${hero('Quadra de Tênis')}
+    ${hero('Quadra La Rochelle')}
     <div class="week-nav">
       <button class="icon-btn" type="button" data-week="-1" aria-label="Semana anterior"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
       <div class="title">${weekTitle(mon)}<div class="live">${updated}</div></div>
@@ -499,7 +506,7 @@ function openNew(day, start, end = null) {
     if (problem) { toast(`<b>Out!</b> ${esc(problem)}`, { bad: true }); return; }
   }
   const fixedStart = start ?? firstFreeStart(day);
-  state.draft = { day, start: fixedStart, end: null, weeks: 1, error: null, saving: false };
+  state.draft = { day, start: fixedStart, end: null, repeat: false, error: null, saving: false };
   const options = durationOptions(state.draft);
   state.draft.end = end && end > fixedStart ? end : fixedStart + (options.find((o) => !o.disabled)?.min ?? RULES.slotMin);
   state.sel = null;
@@ -567,14 +574,12 @@ function renderSheet() {
     <p class="hint">${isWeekend(d.day) ? 'Fim de semana' : 'De segunda a sexta'}: até ${fmtDuration(max)} por pessoa no dia.</p>
     ${d.editId ? (d.series ? '<p class="hint">Essa reserva faz parte de uma série semanal. A mudança vale só para este dia.</p>' : '') : `
     <label class="repeat">
-      <input type="checkbox" id="repeat" ${d.weeks > 1 ? 'checked' : ''}>
-      <span><b>Repetir toda ${esc(WEEKDAYS[weekdayOf(d.day)].toLowerCase())}</b><small>Reserva fixa, por exemplo para aula ou jogo da turma</small></span>
-    </label>
-    ${d.weeks > 1 ? `<div class="field"><label for="weeks">Por quantas semanas</label>
-      <select id="weeks">${Array.from({ length: RULES.maxRepeatWeeks - 1 }, (_, i) => i + 2).map((w) => `<option value="${w}" ${w === d.weeks ? 'selected' : ''}>${w} semanas (até ${esc(dayLabel(addDays(d.day, 7 * (w - 1)), { weekday: false }))})</option>`).join('')}</select></div>` : ''}`}
+      <input type="checkbox" id="repeat" ${d.repeat ? 'checked' : ''}>
+      <span><b>Repetir ${everyWeekday(d.day)} até 31 de dezembro</b><small>Reserva fixa, por exemplo para aula ou jogo da turma. Todo 1º de janeiro as reservas fixas recomeçam do zero.</small></span>
+    </label>`}
     ${d.end ? `<div class="summary"><span class="ball" style="font-size:32px"></span><div>
       <div class="big">${fmtTime(d.start)} – ${fmtTime(d.end)}</div>
-      ${d.weeks > 1 ? `<div class="small"><b>Toda ${esc(WEEKDAYS[weekdayOf(d.day)].toLowerCase())}, ${d.weeks} semanas</b></div>` : ''}
+      ${d.repeat ? `<div class="small"><b>${cap(everyWeekday(d.day))} até 31/12 (${seriesDays(d.day).length} ${seriesDays(d.day).length === 1 ? 'semana' : 'semanas'})</b></div>` : ''}
       <div class="muted small">${esc(state.me.name)} · ${esc(fmtFloor(state.me.floor))}</div></div></div>` : ''}
     <div class="stack">
       <button class="btn ball-btn block" type="button" data-save ${d.end && !d.saving ? '' : 'disabled'}>${d.saving ? 'Salvando…' : (d.editId ? 'Salvar novo horário' : 'Reservar a quadra')}</button>
@@ -582,11 +587,7 @@ function renderSheet() {
     </div>`;
 
   box.querySelector('#repeat')?.addEventListener('change', (e) => {
-    d.weeks = e.target.checked ? 4 : 1;
-    renderSheet();
-  });
-  box.querySelector('#weeks')?.addEventListener('change', (e) => {
-    d.weeks = Number(e.target.value);
+    d.repeat = e.target.checked;
     renderSheet();
   });
   box.querySelector('#start')?.addEventListener('change', (e) => {
@@ -605,7 +606,7 @@ async function saveDraft() {
   d.error = null;
   renderSheet();
   try {
-    const body = JSON.stringify({ day: d.day, start: d.start, end: d.end, repeat_weeks: d.editId ? 1 : d.weeks });
+    const body = JSON.stringify({ day: d.day, start: d.start, end: d.end, repeat: !d.editId && d.repeat });
     let result = null;
     if (d.editId) await api(`/api/bookings/${d.editId}`, { method: 'PUT', body });
     else result = await api('/api/bookings', { method: 'POST', body });
@@ -614,10 +615,9 @@ async function saveDraft() {
     const hours = `das ${fmtTime(d.start)} às ${fmtTime(d.end)}`;
     if (d.editId) {
       toast(`<span class="ball"></span><b>Ace!</b> Horário alterado: ${esc(relativeDay(d.day))}, ${hours}.`);
-    } else if (d.weeks > 1) {
-      const wd = WEEKDAYS[weekdayOf(d.day)].toLowerCase();
+    } else if (d.repeat) {
       const skipped = result?.skipped || [];
-      let msg = `<span class="ball"></span><b>Ace!</b> Reservado toda ${esc(wd)}, ${hours}: ${result?.created?.length || 0} semanas.`;
+      let msg = `<span class="ball"></span><b>Ace!</b> Reservado ${everyWeekday(d.day)}, ${hours}, até 31/12 (${result?.created?.length || 0} ${result?.created?.length === 1 ? 'semana' : 'semanas'}).`;
       if (skipped.length) {
         msg += ` Ficaram de fora: ${skipped.map((x) => `${esc(shortDate(x.day))} (${esc(x.reason.replace(/\.$/, '').replace(/^Esse horário já é de /, 'já é de '))})`).join('; ')}.`;
       }
@@ -656,7 +656,7 @@ function openDetails(id) {
       </div>
     </div>
     <div class="stack">
-      ${b.series_id ? `<p class="muted small" style="text-align:center;margin:0">↻ Reserva fixa: toda ${esc(WEEKDAYS[weekdayOf(b.day)].toLowerCase())}, ${fmtTime(b.start)} – ${fmtTime(b.end)}</p>` : ''}
+      ${b.series_id ? `<p class="muted small" style="text-align:center;margin:0">↻ Reserva fixa: ${everyWeekday(b.day)}, ${fmtTime(b.start)} – ${fmtTime(b.end)}</p>` : ''}
       ${mine && !over ? `<button class="btn block" type="button" data-edit="${b.id}">Alterar horário${b.series_id ? ' deste dia' : ''}</button>
         <button class="btn danger block" type="button" data-cancel="${b.id}">${b.series_id ? 'Cancelar só este dia' : 'Cancelar reserva'}</button>
         ${b.series_id ? `<button class="btn danger block" type="button" data-cancel="${b.id}" data-serie="1">Cancelar este e os próximos</button>` : ''}` : ''}
@@ -746,15 +746,16 @@ function renderMine() {
 function renderRules() {
   app.innerHTML = `
     ${hero('Regulamento')}
-    <h2 class="section">Regras da quadra</h2>
+    <h2 class="section">Regulamento da quadra</h2>
     <div class="card">
       <ul class="rules">
         <li>A quadra funciona das <b>${fmtTime(RULES.openMin)} às ${fmtTime(RULES.closeMin)}</b>, em blocos de ${RULES.slotMin} minutos.</li>
         <li><b>Sábado e domingo:</b> no máximo <b>${fmtDuration(RULES.weekendMaxMin)}</b> por pessoa no dia.</li>
         <li><b>Segunda a sexta:</b> até <b>${fmtDuration(RULES.weekdayMaxMin)}</b> por pessoa no dia.</li>
-        <li>Dá para reservar com até <b>${RULES.daysAhead} dias</b> de antecedência.</li>
-        <li>Reserva fixa (toda semana no mesmo horário): até <b>${RULES.maxRepeatWeeks} semanas</b> seguidas. As regras valem para cada dia.</li>
+        <li>Dá para reservar para qualquer data futura.</li>
+        <li>Reserva fixa (toda semana no mesmo horário) vale até <b>31 de dezembro</b>. Todo <b>1º de janeiro</b> as reservas fixas recomeçam do zero e cada pessoa marca de novo. As regras valem para cada dia.</li>
         <li>Um horário só pode ter uma reserva. Se alguém reservar primeiro, o app avisa.</li>
+        <li><b>Tolerância de 10 minutos:</b> se quem reservou não chegar até 10 minutos depois do início, o horário fica livre para outro morador usar.</li>
         <li>Só quem fez a reserva pode alterar ou cancelar.</li>
         <li>Não vai jogar? Cancele pelo app para liberar o horário aos vizinhos.</li>
       </ul>
@@ -770,9 +771,9 @@ function renderRules() {
 
 async function share() {
   const url = location.origin;
-  const text = 'Reserve a quadra de tênis do condomínio por aqui:';
+  const text = 'Reserve a quadra de tênis do La Rochelle por aqui:';
   if (navigator.share) {
-    try { await navigator.share({ title: 'Quadra de Tênis', text, url }); } catch { /* cancelou */ }
+    try { await navigator.share({ title: 'Quadra La Rochelle', text, url }); } catch { /* cancelou */ }
     return;
   }
   try {

@@ -1,4 +1,4 @@
-# Quadra de Tênis · Reservas
+# Quadra La Rochelle
 
 App para os moradores do condomínio reservarem a quadra de tênis. Funciona como uma agenda compartilhada: quem reserva aparece na hora para todos os apartamentos, e o app não deixa dois horários se sobreporem.
 
@@ -9,8 +9,9 @@ Funciona no navegador do celular e do computador, e pode ser instalado na tela d
 - Quadra aberta das 07:00 às 22:00, em blocos de 30 minutos.
 - Sábado e domingo: no máximo 1 hora por pessoa no dia.
 - Segunda a sexta: até 2 horas por pessoa no dia.
-- Reserva com até 14 dias de antecedência.
-- Reserva fixa semanal (ex.: toda segunda 19h) por até 12 semanas; cada semana segue as regras acima.
+- Dá para reservar para qualquer data futura.
+- Tolerância de 10 minutos: depois disso, o horário fica livre para outro morador.
+- Reserva fixa semanal (ex.: toda segunda 19h) vale até 31 de dezembro; todo 1º de janeiro as fixas recomeçam do zero. Cada semana segue as regras acima.
 - Cada pessoa cria um acesso com nome, andar e senha. Só quem fez a reserva pode alterar ou cancelar.
 
 Para mudar uma regra, troque o número em `public/rules.js`. O app e o servidor usam o mesmo arquivo.
