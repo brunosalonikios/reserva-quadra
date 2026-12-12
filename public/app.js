@@ -132,8 +132,8 @@ async function refresh({ quiet = false } = {}) {
 // ---------- telas ----------
 
 function render() {
-  if (!state.me) { tabs.hidden = true; return renderLogin(); }
-  tabs.hidden = false;
+  tabs.hidden = Boolean(state.showLogin);
+  if (state.showLogin) return renderLogin();
   for (const b of tabs.querySelectorAll('button')) {
     if (b.dataset.tab === state.tab) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
@@ -151,8 +151,11 @@ function hero(title) {
         <span class="ball logo"></span>
         <div>
           <h1>${title}</h1>
-          <div class="hello">Olá, ${esc(state.me.name.split(' ')[0])} · ${esc(fmtFloor(state.me.floor))}</div>
+          ${state.me
+            ? `<div class="hello">Olá, ${esc(state.me.name.split(' ')[0])} · ${esc(fmtFloor(state.me.floor))}</div>`
+            : '<div class="hello">Toque num horário livre para reservar</div>'}
         </div>
+        ${state.me ? '' : '<button class="btn ball-btn small hero-login" type="button" data-go-login>Entrar</button>'}
       </div>
     </header>`;
 }
@@ -163,8 +166,9 @@ function renderLogin() {
   app.innerHTML = `
     <section class="login">
       <div class="court-art"><div class="lines"></div><div class="net-line"></div><span class="ball"></span></div>
-      <h1>Reserva da Quadra de Tênis</h1>
-      <p class="lead">A agenda da quadra, igual para todos os apartamentos. Quem reserva aqui aparece na hora para todo mundo.</p>
+      <button class="btn ghost small" type="button" data-back style="margin-bottom:16px">← Voltar para a agenda</button>
+      <h1>${state.pending ? 'Entre para reservar' : 'Entrar'}</h1>
+      <p class="lead">A agenda é aberta para todos. Para reservar, alterar ou cancelar, entre com seu nome, andar e senha.</p>
       <div class="seg" role="tablist">
         <button type="button" role="tab" data-mode="login" aria-selected="${!first}">Já tenho senha</button>
         <button type="button" role="tab" data-mode="first" aria-selected="${first}">Primeiro acesso</button>
@@ -219,7 +223,15 @@ function renderLogin() {
       localStorage.setItem(STORE_KEY, JSON.stringify(state.me));
       localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: me.name, floor: me.floor }));
       toast(`<span class="ball"></span>Boas-vindas à quadra, <b>${esc(me.name.split(' ')[0])}</b>!`);
-      refresh();
+      state.showLogin = false;
+      const pending = state.pending;
+      state.pending = null;
+      await refresh();
+      if (pending) {
+        state.tab = 'agenda';
+        render();
+        openNew(pending.day, pending.start, pending.end);
+      }
     } catch (err) {
       button.disabled = false;
       toast(esc(err.message), { bad: true });
@@ -228,6 +240,15 @@ function renderLogin() {
       if (err.status === 404) { state.loginMode = 'first'; renderLogin(); }
     }
   });
+}
+
+// Quem ainda não entrou vai para a tela de entrada e, depois, volta para o que estava fazendo.
+function needLogin(pending = null) {
+  state.pending = pending;
+  state.sel = null;
+  state.showLogin = true;
+  window.scrollTo({ top: 0 });
+  render();
 }
 
 function forgetMe() {
@@ -426,6 +447,7 @@ app.addEventListener('pointerdown', (e) => {
   const slot = e.target.closest('.slot');
   if (slot && !slot.disabled && e.pointerType === 'mouse' && e.button === 0) {
     e.preventDefault();
+    if (!state.me) { state.skipClick = true; setTimeout(() => { state.skipClick = false; }, 60); needLogin({ day: slot.dataset.day, start: Number(slot.dataset.start) }); return; }
     if (!startSelection(slot.dataset.day, Number(slot.dataset.start), Number(slot.dataset.start) + RULES.slotMin)) return;
     state.drag = { court: app.querySelector(`.slot[data-day="${slot.dataset.day}"]`).closest('.court'), mouse: true };
   }
@@ -638,7 +660,8 @@ function openDetails(id) {
       ${mine && !over ? `<button class="btn block" type="button" data-edit="${b.id}">Alterar horário${b.series_id ? ' deste dia' : ''}</button>
         <button class="btn danger block" type="button" data-cancel="${b.id}">${b.series_id ? 'Cancelar só este dia' : 'Cancelar reserva'}</button>
         ${b.series_id ? `<button class="btn danger block" type="button" data-cancel="${b.id}" data-serie="1">Cancelar este e os próximos</button>` : ''}` : ''}
-      ${!mine && !over ? '<p class="muted small" style="text-align:center">Só quem fez a reserva pode alterar ou cancelar.</p>' : ''}
+      ${!mine && !over ? `<p class="muted small" style="text-align:center">Só quem fez a reserva pode alterar ou cancelar.${state.me ? '' : ' Se a reserva é sua, entre para mexer nela.'}</p>
+        ${state.me ? '' : '<button class="btn block" type="button" data-go-login>Entrar</button>'}` : ''}
       <button class="btn ghost block" type="button" data-close>Fechar</button>
     </div>`;
   showSheet();
@@ -687,6 +710,15 @@ function gameItem(b, { cancel = true } = {}) {
 }
 
 function renderMine() {
+  if (!state.me) {
+    app.innerHTML = `
+      ${hero('Meus jogos')}
+      <div class="card empty" style="margin-top:20px"><span class="ball bounce"></span>
+        <p><b>Entre para ver suas reservas.</b></p>
+        <p class="muted">Com seu nome, andar e senha você reserva, altera e cancela os seus horários.</p>
+        <button class="btn" type="button" data-go-login>Entrar</button></div>`;
+    return;
+  }
   const mine = state.bookings.filter((b) => isMine(b) && !isOver(b));
   const list = state.loading
     ? '<div class="loading" style="min-height:30vh"><span class="ball bounce"></span></div>'
@@ -771,6 +803,7 @@ app.addEventListener('click', (e) => {
     if (state.skipClick) { state.skipClick = false; return; }
     const day = t.dataset.day;
     const start = Number(t.dataset.start);
+    if (!state.me) { needLogin({ day, start }); return; }
     if (lastPointer === 'mouse') { openNew(day, start); return; } // teclado
     // Celular: mostra a seleção com a alça para arrastar (começa com 1h ou o que couber).
     startSelection(day, start, start + 60);
@@ -781,10 +814,13 @@ app.addEventListener('click', (e) => {
   if (t.dataset.cancel) { cancelBooking(Number(t.dataset.cancel), t); return; }
   if (t.dataset.edit) { openEdit(Number(t.dataset.edit)); return; }
   if ('bookToday' in t.dataset) { state.tab = 'agenda'; state.day = state.now.day; refresh(); return; }
+  if ('goLogin' in t.dataset) { needLogin(); return; }
+  if ('back' in t.dataset) { state.showLogin = false; state.pending = null; render(); return; }
   if ('logout' in t.dataset) {
     api('/api/logout', { method: 'POST', public: true }).catch(() => {});
     forgetMe();
     state.loginMode = 'login';
+    toast('Você saiu. A agenda continua aberta para ver.');
     render();
     return;
   }
@@ -800,6 +836,7 @@ sheet.addEventListener('click', (e) => {
   else if (t.dataset.min && state.draft) { state.draft.end = state.draft.start + Number(t.dataset.min); state.draft.error = null; renderSheet(); }
   else if (t.dataset.cancel) cancelBooking(Number(t.dataset.cancel), t);
   else if (t.dataset.edit) openEdit(Number(t.dataset.edit));
+  else if ('goLogin' in t.dataset) { closeSheet(); needLogin(); }
 });
 
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
@@ -816,13 +853,13 @@ wide.addEventListener('change', () => render());
 
 // Atualiza sozinho: todo mundo vê as reservas novas sem precisar recarregar.
 setInterval(() => {
-  if (document.visibilityState === 'visible' && state.me && sheet.hidden && !state.drag) refresh({ quiet: true });
+  if (document.visibilityState === 'visible' && !state.showLogin && sheet.hidden && !state.drag) refresh({ quiet: true });
 }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.me) refresh({ quiet: true });
+  if (document.visibilityState === 'visible' && !state.showLogin) refresh({ quiet: true });
 });
 
 // ---------- início ----------
 
 state.day = state.now.day;
-if (state.me) refresh(); else render();
+refresh();

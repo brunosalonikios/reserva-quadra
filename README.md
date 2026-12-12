@@ -22,7 +22,7 @@ Para mudar uma regra, troque o número em `public/rules.js`. O app e o servidor 
 - **Banco** (`migrations/`): tabela criada pelo Wrangler.
 - O app atualiza sozinho a cada 15 segundos e quando volta para a tela.
 
-Senhas (`src/auth.js`): guardadas só como hash PBKDF2 com sal; 5 senhas erradas seguidas travam o cadastro por 10 minutos. A agenda só abre para quem entrou.
+Senhas (`src/auth.js`): guardadas só como hash PBKDF2 com sal; 5 senhas erradas seguidas travam o cadastro por 10 minutos. A agenda é aberta para qualquer pessoa ver; reservar, alterar e cancelar pedem entrar com senha.
 
 ## Rodar no computador
 

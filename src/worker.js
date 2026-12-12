@@ -38,9 +38,7 @@ async function route(request, env, url) {
     return json({ ok: true });
   }
 
-  // Daqui para baixo, só quem entrou com senha.
-  const person = await personOf(request, env);
-
+  // A agenda é aberta: qualquer pessoa vê as reservas.
   if (path === '/api/bookings' && method === 'GET') {
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to') || from;
@@ -50,6 +48,9 @@ async function route(request, env, url) {
     ).bind(from, to).all();
     return json({ now: nowIn(tz), bookings: results.map(rowToBooking) });
   }
+
+  // Daqui para baixo (reservar, alterar, cancelar), só quem entrou com senha.
+  const person = await personOf(request, env);
 
   if (path === '/api/bookings' && method === 'POST') {
     const body = await readJson(request);
