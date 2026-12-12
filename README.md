@@ -42,7 +42,7 @@ Resumo: crie os segredos `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID` no Git
 ## Administração
 
 O administrador é o **Damião** (zelador). Ele entra pela mesma tela de login dos moradores, em
-"Já tenho senha": escreve **Damião** no nome (o campo do andar some) e a **senha de administrador**.
+"Já tenho senha": escreve **Damião** no nome (o campo do andar some) e a **senha de administrador** (maiúsculas e espaços não importam).
 O app reconhece e abre o modo administrador. Esse login não funciona como morador, e ninguém mais
 consegue criar um cadastro com o nome Damião. No modo administrador dá para:
 
