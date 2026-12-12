@@ -24,6 +24,6 @@
   "vars": {
     "TIMEZONE": "America/Sao_Paulo",
     // Código de administrador, guardado só como hash PBKDF2 (sal:hash)
-    "ADMIN_CODE_HASH": "6f5d0f338097cd54e2b9919fe636b272:608f70a52717ac042edf33abf9512c7b80a35bc763b453b37fcc3196cbe243b7"
+    "ADMIN_CODE_HASH": "106056ea051f2258f2a68ee0876a66e6:860308951dc70d13474006ae83642c7d58c8e79c66db18fad37e8c27f6ceb1c5"
   }
 }
