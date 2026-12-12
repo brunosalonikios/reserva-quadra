@@ -1,0 +1,16 @@
+{
+  "name": "reserva-quadra",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply reserva-quadra --local",
+    "db:migrate": "wrangler d1 migrations apply reserva-quadra --remote",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "4.160.1"
+  }
+}

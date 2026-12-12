@@ -1,1 +1,38 @@
-# reserva-quadra
+# Quadra de Tênis · Reservas
+
+App para os moradores do condomínio reservarem a quadra de tênis. Funciona como uma agenda compartilhada: quem reserva aparece na hora para todos os apartamentos, e o app não deixa dois horários se sobreporem.
+
+Funciona no navegador do celular e do computador, e pode ser instalado na tela de início (iPhone: Safari → Compartilhar → Adicionar à Tela de Início).
+
+## Regulamento (em `public/rules.js`)
+
+- Quadra aberta das 07:00 às 22:00, em blocos de 30 minutos.
+- Sábado e domingo: no máximo 1 hora por pessoa no dia.
+- Segunda a sexta: até 2 horas por pessoa no dia.
+- Reserva com até 14 dias de antecedência.
+- Cada pessoa entra com nome e andar. Só quem fez a reserva pode alterar ou cancelar.
+
+Para mudar uma regra, troque o número em `public/rules.js`. O app e o servidor usam o mesmo arquivo.
+
+## Como está feito
+
+- **Telas** (`public/`): HTML, CSS e JavaScript simples, sem etapa de build.
+- **Servidor** (`src/worker.js`): um Cloudflare Worker que guarda as reservas num banco D1 e confere as regras de novo antes de gravar. A gravação só acontece se o horário ainda estiver livre, então duas pessoas reservando ao mesmo tempo não geram conflito.
+- **Banco** (`migrations/`): tabela criada pelo Wrangler.
+- O app atualiza sozinho a cada 15 segundos e quando volta para a tela.
+
+Não tem senha: quem tem o endereço usa o app.
+
+## Rodar no computador
+
+```sh
+npm install
+npm run db:migrate:local
+npm run dev        # abre em http://localhost:8787
+npm test
+```
+
+## Colocar no ar
+
+Passo a passo para quem não programa: [docs/INSTALACAO.md](docs/INSTALACAO.md).
+Resumo: crie os segredos `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID` no GitHub; cada push na `main` publica sozinho pelo GitHub Actions, criando o banco D1 na primeira vez.
