@@ -59,3 +59,11 @@ test('andar e duração escritos de jeitos diferentes', () => {
 test('hora no fuso de São Paulo', () => {
   assert.deepEqual(nowIn('America/Sao_Paulo', new Date('2026-12-14T02:30:00Z')), { day: '2026-12-13', min: 23 * 60 + 30 });
 });
+
+test('reserva fixa semanal pode passar da antecedência nas semanas seguintes', () => {
+  const far = { day: '2027-01-11', start: h(19), end: h(20) };
+  assert.match(checkBooking(far, [], ana, now), /antecedência/);
+  assert.equal(checkBooking(far, [], ana, now, { repeated: true }), null);
+  // mas as outras regras continuam valendo
+  assert.match(checkBooking({ day: '2027-01-16', start: h(9), end: h(11) }, [], ana, now, { repeated: true }), /1h/);
+});

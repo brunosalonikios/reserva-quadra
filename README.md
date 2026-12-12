@@ -10,6 +10,7 @@ Funciona no navegador do celular e do computador, e pode ser instalado na tela d
 - Sábado e domingo: no máximo 1 hora por pessoa no dia.
 - Segunda a sexta: até 2 horas por pessoa no dia.
 - Reserva com até 14 dias de antecedência.
+- Reserva fixa semanal (ex.: toda segunda 19h) por até 12 semanas; cada semana segue as regras acima.
 - Cada pessoa entra com nome e andar. Só quem fez a reserva pode alterar ou cancelar.
 
 Para mudar uma regra, troque o número em `public/rules.js`. O app e o servidor usam o mesmo arquivo.
