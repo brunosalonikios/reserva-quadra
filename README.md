@@ -38,3 +38,22 @@ npm test
 
 Passo a passo para quem não programa: [docs/INSTALACAO.md](docs/INSTALACAO.md).
 Resumo: crie os segredos `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID` no GitHub; cada push na `main` publica sozinho pelo GitHub Actions, criando o banco D1 na primeira vez.
+
+## Administração
+
+A administração (Sergio e Damião) entra por um endereço escondido: o link do app com `#admin` no fim
+(`https://reserva-quadra.brunosalonikios1.workers.dev/#admin`). Lá entram com o próprio nome e a
+**senha de administrador**, e o app vira o modo administrador:
+
+- bloquear horários (manutenção, limpeza, evento), inclusive toda semana;
+- cancelar ou mudar qualquer reserva (o morador recebe um aviso no celular se a reserva for cancelada);
+- apagar a senha de um morador que esqueceu, para ele fazer o "Primeiro acesso" de novo.
+
+A senha de administrador não fica no código: só o hash dela, em `ADMIN_CODE_HASH` no `wrangler.jsonc`.
+Para trocar, gere um novo hash PBKDF2-SHA256 (100.000 iterações, formato `sal:hash` em hexadecimal).
+
+## Avisos no celular
+
+Em "Meus jogos", cada morador ativa os lembretes. O app avisa 15 minutos antes de cada jogo e, se a
+pessoa tocar em "Me avise se esse horário liberar" numa reserva de outra pessoa, avisa quando ela for
+cancelada. No iPhone os avisos só funcionam com o app adicionado à Tela de Início.

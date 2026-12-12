@@ -67,7 +67,9 @@ function initials(name) {
   return name.split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 }
 
-function isMine(b) { return state.me && samePerson(b, state.me); }
+function isMine(b) { return Boolean(state.me) && b.kind !== 'block' && samePerson(b, state.me); }
+function isAdmin() { return Boolean(state.me?.admin); }
+function canManage(b) { return isMine(b) || isAdmin(); }
 function isOver(b) { return b.day < state.now.day || (b.day === state.now.day && b.end <= state.now.min); }
 
 let toastTimer;
@@ -127,6 +129,7 @@ async function refresh({ quiet = false } = {}) {
     if (neededRange().join('|') !== key) return;
     state.now = data.now || nowIn();
     state.bookings = data.bookings;
+    state.watched = new Set(data.watched || []);
     state.range = key;
     state.loading = false;
     if (!sheet.hidden && state.draft) renderSheet();
@@ -137,10 +140,102 @@ async function refresh({ quiet = false } = {}) {
   }
 }
 
+
+// ---------- notificações no celular ----------
+
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+let swRegistration = null;
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').then((reg) => {
+    swRegistration = reg;
+    syncSubscription();
+  }).catch(() => {});
+}
+
+function urlBase64ToUint8Array(base64) {
+  const s = atob(base64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((base64.length + 3) % 4));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+async function currentSubscription() {
+  if (!pushSupported) return null;
+  const reg = swRegistration || await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+
+// Mantém o servidor sabendo de quem é este celular (ex.: depois de trocar de pessoa).
+async function syncSubscription() {
+  if (!state.me || !pushSupported || Notification.permission !== 'granted') return;
+  try {
+    const sub = await currentSubscription();
+    if (sub) await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
+  } catch { /* tenta de novo na próxima abertura */ }
+}
+
+function pushStatus() {
+  if (isIOS && !isStandalone) return 'install';
+  if (!pushSupported) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  return Notification.permission === 'granted' ? 'granted' : 'ask';
+}
+
+// Pede permissão e inscreve este celular. Devolve true se der certo.
+async function ensurePush({ test = false } = {}) {
+  const status = pushStatus();
+  if (status === 'install') {
+    toast('No iPhone, os avisos só funcionam com o app na Tela de Início: no Safari, toque em Compartilhar → Adicionar à Tela de Início e abra pelo ícone.', { bad: true });
+    return false;
+  }
+  if (status === 'unsupported') { toast('Este navegador não aceita notificações.', { bad: true }); return false; }
+  if (status === 'denied') { toast('As notificações estão bloqueadas. Libere nos ajustes do celular para o app.', { bad: true }); return false; }
+  try {
+    if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') {
+      toast('Notificações não permitidas.', { bad: true });
+      return false;
+    }
+    const { publicKey } = await api('/api/push/key', { public: true });
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
+    await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
+    if (test) await api('/api/push/test', { method: 'POST' }).catch(() => {});
+    return true;
+  } catch (err) {
+    toast(esc(err.message || 'Não foi possível ativar os avisos.'), { bad: true });
+    return false;
+  }
+}
+
+async function pushCard() {
+  const status = pushStatus();
+  const sub = status === 'granted' ? await currentSubscription().catch(() => null) : null;
+  if (sub) {
+    return `<div class="card notice-card"><b>🔔 Lembretes ligados</b>
+      <p class="muted small" style="margin:4px 0 0">Você recebe um aviso 15 minutos antes de cada jogo e quando um horário que você pediu ficar livre.</p></div>`;
+  }
+  if (status === 'install') {
+    return `<div class="card notice-card"><b>🔔 Receba lembretes no iPhone</b>
+      <p class="muted small" style="margin:4px 0 0">No Safari, toque em <b>Compartilhar</b> e depois em <b>Adicionar à Tela de Início</b>. Abra o app pelo ícone novo e ative os lembretes aqui.</p></div>`;
+  }
+  if (status === 'denied') {
+    return `<div class="card notice-card"><b>🔕 Notificações bloqueadas</b>
+      <p class="muted small" style="margin:4px 0 0">Para receber os lembretes, libere as notificações do app nos ajustes do celular.</p></div>`;
+  }
+  if (status === 'unsupported') return '';
+  return `<div class="card notice-card"><b>🔔 Ative os lembretes</b>
+    <p class="muted small" style="margin:4px 0 10px">Aviso no celular 15 minutos antes de cada jogo.</p>
+    <button class="btn small" type="button" data-enable-push>Ativar lembretes</button></div>`;
+}
+
 // ---------- telas ----------
 
 function render() {
   tabs.hidden = Boolean(state.showLogin);
+  document.body.classList.toggle('admin-mode', isAdmin());
+  tabs.querySelector('[data-tab=minhas] .label').textContent = isAdmin() ? 'Administração' : 'Meus jogos';
   if (state.showLogin) return renderLogin();
   for (const b of tabs.querySelectorAll('button')) {
     if (b.dataset.tab === state.tab) b.setAttribute('aria-current', 'page');
@@ -159,7 +254,9 @@ function hero(title) {
         <span class="ball logo"></span>
         <div>
           <h1>${title}</h1>
-          ${state.me
+          ${isAdmin()
+            ? `<div class="hello">🛠️ Modo administrador · ${esc(state.me.name.split(' ')[0])}</div>`
+            : state.me
             ? `<div class="hello">Olá, ${esc(state.me.name.split(' ')[0])} · ${esc(fmtFloor(state.me.floor))}</div>`
             : '<div class="hello">Toque num horário livre para reservar</div>'}
         </div>
@@ -168,7 +265,50 @@ function hero(title) {
     </header>`;
 }
 
+function renderAdminLogin() {
+  app.innerHTML = `
+    <section class="login admin-login">
+      <button class="btn ghost small" type="button" data-back style="margin-bottom:16px">← Voltar para a agenda</button>
+      <h1>🛠️ Administração</h1>
+      <p class="lead">Entrada só para a administração do condomínio. No modo administrador você bloqueia horários, cancela ou muda qualquer reserva e apaga a senha de quem esqueceu.</p>
+      <form id="admin-login-form" autocomplete="on">
+        <div class="field">
+          <label for="adm-name">Seu nome</label>
+          <input id="adm-name" name="name" required maxlength="40" autocomplete="username" placeholder="Ex.: Damião">
+        </div>
+        <div class="field">
+          <label for="adm-code">Senha de administrador</label>
+          <input id="adm-code" name="code" type="password" required autocomplete="current-password" autocapitalize="characters">
+        </div>
+        <button class="btn block" type="submit">Entrar no modo administrador</button>
+      </form>
+    </section>`;
+  document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const button = f.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      const me = await api('/api/admin/login', {
+        method: 'POST', public: true, body: JSON.stringify({ name: f.name.value, code: f.code.value }),
+      });
+      state.me = { name: me.name, floor: me.floor, token: me.token, admin: true };
+      localStorage.setItem(STORE_KEY, JSON.stringify(state.me));
+      history.replaceState(null, '', location.pathname);
+      toast(`🛠️ Modo administrador. Olá, <b>${esc(me.name.split(' ')[0])}</b>!`);
+      state.showLogin = false;
+      state.loginMode = 'login';
+      state.tab = 'agenda';
+      await refresh();
+    } catch (err) {
+      button.disabled = false;
+      toast(esc(err.message), { bad: true });
+    }
+  });
+}
+
 function renderLogin() {
+  if (state.loginMode === 'admin') return renderAdminLogin();
   const last = loadLastTyped();
   const first = state.loginMode === 'first';
   app.innerHTML = `
@@ -227,7 +367,8 @@ function renderLogin() {
       const me = await api(first ? '/api/register' : '/api/login', {
         method: 'POST', public: true, body: JSON.stringify({ name, floor, password }),
       });
-      state.me = { name: me.name, floor: me.floor, token: me.token };
+      state.me = { name: me.name, floor: me.floor, token: me.token, admin: Boolean(me.admin) };
+      syncSubscription();
       localStorage.setItem(STORE_KEY, JSON.stringify(state.me));
       localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: me.name, floor: me.floor }));
       toast(`<span class="ball"></span>Boas-vindas à quadra, <b>${esc(me.name.split(' ')[0])}</b>!`);
@@ -260,7 +401,7 @@ function needLogin(pending = null) {
 }
 
 function forgetMe() {
-  if (state.me) localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: state.me.name, floor: state.me.floor }));
+  if (state.me && !state.me.admin) localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: state.me.name, floor: state.me.floor }));
   localStorage.removeItem(STORE_KEY);
   state.me = null;
 }
@@ -323,12 +464,13 @@ function renderAgenda() {
       const top = (b.start - RULES.openMin) / RULES.slotMin;
       const h = (b.end - b.start) / RULES.slotMin;
       const cls = ['booking'];
+      if (b.kind === 'block') cls.push('blocked');
       if (isMine(b)) cls.push('mine');
       if (isOver(b)) cls.push('past');
       if (h < 2) cls.push('short');
       return `<button type="button" class="${cls.join(' ')}" data-id="${b.id}"
         style="top:calc(var(--row) * ${top} + 2px);height:calc(var(--row) * ${h} - 4px)">
-        <span class="who">${esc(b.name.split(' ')[0])} <small>· ${esc(fmtFloor(b.floor))}</small></span>
+        <span class="who">${b.kind === 'block' ? `⛔ ${esc(b.name)}` : `${esc(b.name.split(' ')[0])} <small>· ${esc(fmtFloor(b.floor))}</small>`}</span>
         <span class="when">${fmtTime(b.start)}–${fmtTime(b.end)}${b.series_id ? ' · ↻ toda semana' : ''}</span>
       </button>`;
     }).join('');
@@ -484,7 +626,12 @@ window.addEventListener('pointerup', () => {
 
 // Reservas que contam para a reserva sendo montada (numa alteração, a própria fica de fora).
 function draftOpts() {
-  return { repeated: Boolean(state.draft?.series) };
+  return { admin: freeLength(state.draft) };
+}
+
+// Bloqueio da administração, ou a administração mexendo na reserva de outra pessoa: sem limite de horas.
+function freeLength(d) {
+  return Boolean(d && (d.block || d.adminEdit));
 }
 
 function others() {
@@ -495,18 +642,21 @@ function others() {
 function openEdit(id) {
   const b = state.bookings.find((x) => x.id === id);
   if (!b) return;
-  state.draft = { editId: id, series: b.series_id, day: b.day, start: b.start, end: b.end, error: null, saving: false };
+  state.draft = {
+    editId: id, series: b.series_id, day: b.day, start: b.start, end: b.end, error: null, saving: false,
+    adminEdit: !isMine(b) && isAdmin(), owner: b,
+  };
   showSheet();
   renderSheet();
 }
 
 function openNew(day, start, end = null) {
   if (start != null) {
-    const problem = checkBooking({ day, start, end: start + RULES.slotMin }, state.bookings, state.me, state.now);
+    const problem = checkBooking({ day, start, end: start + RULES.slotMin }, state.bookings, state.me, state.now, { admin: isAdmin() });
     if (problem) { toast(`<b>Out!</b> ${esc(problem)}`, { bad: true }); return; }
   }
   const fixedStart = start ?? firstFreeStart(day);
-  state.draft = { day, start: fixedStart, end: null, repeat: false, error: null, saving: false };
+  state.draft = { day, start: fixedStart, end: null, repeat: false, block: isAdmin(), note: '', error: null, saving: false };
   const options = durationOptions(state.draft);
   state.draft.end = end && end > fixedStart ? end : fixedStart + (options.find((o) => !o.disabled)?.min ?? RULES.slotMin);
   state.sel = null;
@@ -523,7 +673,7 @@ function firstFreeStart(day) {
 }
 
 function durationOptions(draft) {
-  const max = maxMinutesFor(draft.day);
+  const max = freeLength(draft) ? RULES.closeMin - draft.start : maxMinutesFor(draft.day);
   const list = [];
   for (let min = RULES.slotMin; min <= Math.max(max, RULES.slotMin); min += RULES.slotMin) {
     const problem = checkBooking({ day: draft.day, start: draft.start, end: draft.start + min }, others(), state.me, state.now, draftOpts());
@@ -557,7 +707,7 @@ function renderSheet() {
 
   box.innerHTML = `
     <div class="grab"></div>
-    <h2>${d.editId ? 'Alterar reserva' : 'Nova reserva'}</h2>
+    <h2>${d.editId ? 'Alterar reserva' : (d.block ? 'Bloquear horário' : 'Nova reserva')}</h2>
     <div class="sub">${esc(dayLabel(d.day))}</div>
     ${d.error ? `<div class="error-box">${esc(d.error)}</div>` : ''}
     ${blocked ? `<div class="error-box">${esc(blocked)}</div>` : ''}
@@ -567,25 +717,40 @@ function renderSheet() {
         ${starts.map((m) => `<option value="${m}" ${m === d.start ? 'selected' : ''}>${fmtTime(m)}</option>`).join('')}
       </select>
     </div>
-    <div class="field"><label>Duração</label></div>
+    ${freeLength(d) ? `<div class="field">
+      <label for="end">Termina às</label>
+      <select id="end">${okOptions.map((o) => `<option value="${d.start + o.min}" ${d.end === d.start + o.min ? 'selected' : ''}>${fmtTime(d.start + o.min)} (${fmtDuration(o.min)})</option>`).join('')}</select>
+    </div>` : `<div class="field"><label>Duração</label></div>
     <div class="choices">
       ${options.map((o) => `<button type="button" class="choice" data-min="${o.min}" aria-pressed="${d.end === d.start + o.min}" ${o.disabled ? 'disabled' : ''}>${fmtDuration(o.min)}</button>`).join('')}
     </div>
-    <p class="hint">${isWeekend(d.day) ? 'Fim de semana' : 'De segunda a sexta'}: até ${fmtDuration(max)} por pessoa no dia.</p>
+    ${d.block ? '' : `<p class="hint">${isWeekend(d.day) ? 'Fim de semana' : 'De segunda a sexta'}: até ${fmtDuration(max)} por pessoa no dia.</p>`}`}
+    ${d.block && !d.editId ? `
+    <div class="field"><label for="note">Motivo do bloqueio</label>
+      <input id="note" maxlength="40" placeholder="Ex.: Manutenção da quadra" value="${esc(d.note)}"></div>
+    <p class="hint">O horário fica fechado para todos e aparece na agenda com esse motivo.</p>` : ''}
+    ${d.adminEdit ? `<p class="hint">Você está alterando a reserva de ${esc(d.owner.name)} como administração. A pessoa não é avisada da mudança de horário.</p>` : ''}
     ${d.editId ? (d.series ? '<p class="hint">Essa reserva faz parte de uma série semanal. A mudança vale só para este dia.</p>' : '') : `
     <label class="repeat">
       <input type="checkbox" id="repeat" ${d.repeat ? 'checked' : ''}>
-      <span><b>Repetir ${everyWeekday(d.day)} até 31 de dezembro</b><small>Reserva fixa, por exemplo para aula ou jogo da turma. Todo 1º de janeiro as reservas fixas recomeçam do zero.</small></span>
+      <span><b>Repetir ${everyWeekday(d.day)} até 31 de dezembro</b><small>${d.block ? 'Bloqueio fixo, por exemplo para limpeza semanal.' : 'Reserva fixa, por exemplo para aula ou jogo da turma.'} Todo 1º de janeiro as reservas fixas recomeçam do zero.</small></span>
     </label>`}
     ${d.end ? `<div class="summary"><span class="ball" style="font-size:32px"></span><div>
       <div class="big">${fmtTime(d.start)} – ${fmtTime(d.end)}</div>
       ${d.repeat ? `<div class="small"><b>${cap(everyWeekday(d.day))} até 31/12 (${seriesDays(d.day).length} ${seriesDays(d.day).length === 1 ? 'semana' : 'semanas'})</b></div>` : ''}
-      <div class="muted small">${esc(state.me.name)} · ${esc(fmtFloor(state.me.floor))}</div></div></div>` : ''}
+      <div class="muted small">${d.block ? `⛔ ${esc(d.note || 'Bloqueado')} · Administração` : d.adminEdit ? `${esc(d.owner.name)} · ${esc(fmtFloor(d.owner.floor))}` : `${esc(state.me.name)} · ${esc(fmtFloor(state.me.floor))}`}</div></div></div>` : ''}
     <div class="stack">
-      <button class="btn ball-btn block" type="button" data-save ${d.end && !d.saving ? '' : 'disabled'}>${d.saving ? 'Salvando…' : (d.editId ? 'Salvar novo horário' : 'Reservar a quadra')}</button>
+      <button class="btn ball-btn block" type="button" data-save ${d.end && !d.saving ? '' : 'disabled'}>${d.saving ? 'Salvando…' : (d.editId ? 'Salvar novo horário' : (d.block ? 'Bloquear horário' : 'Reservar a quadra'))}</button>
       <button class="btn ghost block" type="button" data-close>Cancelar</button>
     </div>`;
 
+  box.querySelector('#block')?.addEventListener('change', (e) => {
+    d.block = e.target.checked;
+    if (!d.block) d.end = null;
+    renderSheet();
+  });
+  box.querySelector('#note')?.addEventListener('input', (e) => { d.note = e.target.value; });
+  box.querySelector('#end')?.addEventListener('change', (e) => { d.end = Number(e.target.value); renderSheet(); });
   box.querySelector('#repeat')?.addEventListener('change', (e) => {
     d.repeat = e.target.checked;
     renderSheet();
@@ -606,14 +771,18 @@ async function saveDraft() {
   d.error = null;
   renderSheet();
   try {
-    const body = JSON.stringify({ day: d.day, start: d.start, end: d.end, repeat: !d.editId && d.repeat });
+    const body = JSON.stringify({
+      day: d.day, start: d.start, end: d.end, repeat: !d.editId && d.repeat, block: !d.editId && d.block, note: d.note,
+    });
     let result = null;
     if (d.editId) await api(`/api/bookings/${d.editId}`, { method: 'PUT', body });
     else result = await api('/api/bookings', { method: 'POST', body });
     closeSheet();
     celebrate();
     const hours = `das ${fmtTime(d.start)} às ${fmtTime(d.end)}`;
-    if (d.editId) {
+    if (d.block) {
+      toast(`⛔ Horário bloqueado ${esc(relativeDay(d.day))}, ${hours}${d.repeat ? `, ${everyWeekday(d.day)} até 31/12` : ''}.`);
+    } else if (d.editId) {
       toast(`<span class="ball"></span><b>Ace!</b> Horário alterado: ${esc(relativeDay(d.day))}, ${hours}.`);
     } else if (d.repeat) {
       const skipped = result?.skipped || [];
@@ -642,29 +811,55 @@ function openDetails(id) {
   state.draft = null;
   const box = sheet.querySelector('.sheet');
   const mine = isMine(b);
+  const manage = canManage(b) && !isOver(b);
   const over = isOver(b);
+  const block = b.kind === 'block';
+  const watching = state.watched?.has(b.id);
   box.innerHTML = `
     <div class="grab"></div>
-    <h2>${mine ? 'Sua reserva' : 'Quadra reservada'}</h2>
+    <h2>${block ? 'Horário bloqueado' : mine ? 'Sua reserva' : 'Quadra reservada'}</h2>
     <div class="sub">${esc(dayLabel(b.day))}</div>
     <div class="summary">
-      <div class="avatar">${esc(initials(b.name))}</div>
+      <div class="avatar">${block ? '⛔' : esc(initials(b.name))}</div>
       <div>
         <div class="big">${fmtTime(b.start)} – ${fmtTime(b.end)}</div>
         <div>${esc(b.name)} · ${esc(fmtFloor(b.floor))}</div>
-        <div class="muted small">${fmtDuration(b.end - b.start)} de jogo</div>
+        <div class="muted small">${block ? 'Bloqueio da administração' : `${fmtDuration(b.end - b.start)} de jogo`}</div>
       </div>
     </div>
     <div class="stack">
-      ${b.series_id ? `<p class="muted small" style="text-align:center;margin:0">↻ Reserva fixa: ${everyWeekday(b.day)}, ${fmtTime(b.start)} – ${fmtTime(b.end)}</p>` : ''}
-      ${mine && !over ? `<button class="btn block" type="button" data-edit="${b.id}">Alterar horário${b.series_id ? ' deste dia' : ''}</button>
-        <button class="btn danger block" type="button" data-cancel="${b.id}">${b.series_id ? 'Cancelar só este dia' : 'Cancelar reserva'}</button>
+      ${b.series_id ? `<p class="muted small" style="text-align:center;margin:0">↻ ${block ? 'Bloqueio fixo' : 'Reserva fixa'}: ${everyWeekday(b.day)}, ${fmtTime(b.start)} – ${fmtTime(b.end)}</p>` : ''}
+      ${manage && !mine ? '<p class="muted small" style="text-align:center;margin:0">Você pode mexer aqui porque é da administração.</p>' : ''}
+      ${manage ? `<button class="btn block" type="button" data-edit="${b.id}">Alterar horário${b.series_id ? ' deste dia' : ''}</button>
+        <button class="btn danger block" type="button" data-cancel="${b.id}">${b.series_id ? 'Cancelar só este dia' : (block ? 'Desbloquear' : 'Cancelar reserva')}</button>
         ${b.series_id ? `<button class="btn danger block" type="button" data-cancel="${b.id}" data-serie="1">Cancelar este e os próximos</button>` : ''}` : ''}
-      ${!mine && !over ? `<p class="muted small" style="text-align:center">Só quem fez a reserva pode alterar ou cancelar.${state.me ? '' : ' Se a reserva é sua, entre para mexer nela.'}</p>
+      ${!manage && !over ? `
+        ${state.me
+          ? `<button class="btn ${watching ? 'ghost' : ''} block" type="button" data-watch="${b.id}">${watching ? '🔔 Vou te avisar se liberar (toque para parar)' : '🔔 Me avise se esse horário liberar'}</button>`
+          : ''}
+        <p class="muted small" style="text-align:center">Só quem fez a reserva pode alterar ou cancelar.${state.me ? '' : ' Se a reserva é sua, ou se quer ser avisado quando liberar, entre no app.'}</p>
         ${state.me ? '' : '<button class="btn block" type="button" data-go-login>Entrar</button>'}` : ''}
       <button class="btn ghost block" type="button" data-close>Fechar</button>
     </div>`;
   showSheet();
+}
+
+async function toggleWatch(id, button) {
+  const on = !state.watched?.has(id);
+  button.disabled = true;
+  try {
+    if (on && !(await ensurePush())) {
+      button.disabled = false;
+      return;
+    }
+    await api(`/api/bookings/${id}/watch`, { method: on ? 'POST' : 'DELETE' });
+    if (on) state.watched.add(id); else state.watched.delete(id);
+    toast(on ? '🔔 Combinado! Se esse horário liberar, você recebe um aviso no celular.' : 'Tudo bem, não vou mais avisar sobre esse horário.');
+    openDetails(id);
+  } catch (err) {
+    button.disabled = false;
+    toast(esc(err.message), { bad: true });
+  }
 }
 
 async function cancelBooking(id, button) {
@@ -709,7 +904,27 @@ function gameItem(b, { cancel = true } = {}) {
   </li>`;
 }
 
+function renderAdmin() {
+  app.innerHTML = `
+    ${hero('Administração')}
+    <div class="card" style="margin-top:16px">
+      <p class="small"><b>Bloquear um horário:</b> na agenda, toque num horário livre (ou arraste para escolher a duração) e escreva o motivo.</p>
+      <p class="small"><b>Cancelar ou mudar uma reserva:</b> toque nela na agenda. O morador recebe um aviso no celular se cancelar.</p>
+      <p class="small" style="margin:0"><b>Morador esqueceu a senha?</b> Apague a senha dele aqui. Ele faz o "Primeiro acesso" de novo com o mesmo nome e andar, e as reservas continuam dele.</p>
+    </div>
+    <h2 class="section">Moradores cadastrados</h2>
+    <div id="admin-users" class="stack"><div class="muted small">Carregando moradores…</div></div>
+    <h2 class="section">Sair do modo administrador</h2>
+    <div class="card profile">
+      <div class="avatar">🛠️</div>
+      <div style="flex:1;min-width:0"><b>${esc(state.me.name)}</b><div class="muted small">Administração</div></div>
+      <button class="btn ghost small" type="button" data-logout>Sair</button>
+    </div>`;
+  loadAdminUsers();
+}
+
 function renderMine() {
+  if (isAdmin()) return renderAdmin();
   if (!state.me) {
     app.innerHTML = `
       ${hero('Meus jogos')}
@@ -730,6 +945,7 @@ function renderMine() {
 
   app.innerHTML = `
     ${hero('Meus jogos')}
+    <div id="push-card" style="margin-top:16px"></div>
     <h2 class="section">Próximas reservas</h2>
     ${list}
     <h2 class="section">Quem está jogando</h2>
@@ -738,7 +954,42 @@ function renderMine() {
       <div style="flex:1;min-width:0"><b>${esc(state.me.name)}</b><div class="muted small">${esc(fmtFloor(state.me.floor))}</div></div>
       <button class="btn ghost small" type="button" data-logout>Sair</button>
     </div>
-    <p class="muted small" style="margin-top:10px">Se outra pessoa da casa for usar este celular, toque em Sair e ela entra com o nome e a senha dela.</p>`;
+    <p class="muted small" style="margin-top:10px">Se outra pessoa da casa for usar este celular, toque em Sair e ela entra com o nome e a senha dela.</p>
+`;
+
+  pushCard().then((html) => { const box = document.getElementById('push-card'); if (box) box.innerHTML = html; });
+}
+
+async function loadAdminUsers() {
+  const box = document.getElementById('admin-users');
+  try {
+    const users = await api('/api/admin/users');
+    if (!box.isConnected) return;
+    box.innerHTML = users.map((u) => `<div class="card profile small-card">
+      <div class="avatar small">${esc(initials(u.name))}</div>
+      <div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="muted small">${esc(fmtFloor(u.floor))}</div></div>
+      ${`<button class="btn danger small" type="button" data-reset-user="${u.id}" data-name="${esc(u.name)}">Apagar senha</button>`}
+    </div>`).join('') || '<div class="muted small">Ninguém cadastrado ainda.</div>';
+  } catch (err) {
+    box.innerHTML = `<div class="muted small">${esc(err.message)}</div>`;
+  }
+}
+
+async function resetUser(button) {
+  if (button.dataset.confirm !== '1') {
+    button.dataset.confirm = '1';
+    button.textContent = 'Toque de novo';
+    return;
+  }
+  button.disabled = true;
+  try {
+    await api(`/api/admin/users/${button.dataset.resetUser}`, { method: 'DELETE' });
+    toast(`Senha de ${esc(button.dataset.name)} apagada. Ela já pode fazer o primeiro acesso de novo.`);
+    loadAdminUsers();
+  } catch (err) {
+    button.disabled = false;
+    toast(esc(err.message), { bad: true });
+  }
 }
 
 // ----- Regulamento -----
@@ -814,7 +1065,18 @@ app.addEventListener('click', (e) => {
   if (t.dataset.edit) { openEdit(Number(t.dataset.edit)); return; }
   if ('bookToday' in t.dataset) { state.tab = 'agenda'; state.day = state.now.day; refresh(); return; }
   if ('goLogin' in t.dataset) { needLogin(); return; }
-  if ('back' in t.dataset) { state.showLogin = false; state.pending = null; render(); return; }
+  if ('enablePush' in t.dataset) {
+    t.disabled = true;
+    ensurePush({ test: true }).then((ok) => { if (ok) toast('🔔 Lembretes ativados!'); render(); });
+    return;
+  }
+  if (t.dataset.resetUser) { resetUser(t); return; }
+  if ('back' in t.dataset) {
+    state.showLogin = false; state.pending = null;
+    if (state.loginMode === 'admin') { state.loginMode = 'login'; history.replaceState(null, '', location.pathname); }
+    render();
+    return;
+  }
   if ('logout' in t.dataset) {
     api('/api/logout', { method: 'POST', public: true }).catch(() => {});
     forgetMe();
@@ -835,6 +1097,7 @@ sheet.addEventListener('click', (e) => {
   else if (t.dataset.min && state.draft) { state.draft.end = state.draft.start + Number(t.dataset.min); state.draft.error = null; renderSheet(); }
   else if (t.dataset.cancel) cancelBooking(Number(t.dataset.cancel), t);
   else if (t.dataset.edit) openEdit(Number(t.dataset.edit));
+  else if (t.dataset.watch) toggleWatch(Number(t.dataset.watch), t);
   else if ('goLogin' in t.dataset) { closeSheet(); needLogin(); }
 });
 
@@ -862,3 +1125,13 @@ document.addEventListener('visibilitychange', () => {
 
 state.day = state.now.day;
 refresh();
+// Entrada escondida da administração: ...workers.dev/#admin
+function checkAdminLink() {
+  if (location.hash === '#admin' && !isAdmin()) {
+    state.loginMode = 'admin';
+    state.showLogin = true;
+    render();
+  }
+}
+window.addEventListener('hashchange', checkAdminLink);
+checkAdminLink();
