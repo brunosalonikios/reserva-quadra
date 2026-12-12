@@ -98,8 +98,8 @@ export async function logout(env, token) {
 
 // O código de administrador fica guardado só como hash ("sal:hash" em ADMIN_CODE_HASH).
 export function normalizeAdminCode(text) {
-  const raw = String(text || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return raw.length === 10 ? `${raw.slice(0, 5)}-${raw.slice(5)}` : raw;
+  // Maiúsculas, espaços e pontuação não importam: "La Rochelle" = "larochelle".
+  return String(text || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 export async function checkAdminCode(env, code) {
