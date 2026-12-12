@@ -40,7 +40,7 @@ Depois disso, toda mudança aprovada no GitHub é publicada sozinha.
 Mande o link no grupo do condomínio. Cada pessoa:
 
 1. Abre o link (no iPhone, pelo Safari).
-2. Na primeira vez, toca em **Primeiro acesso**, digita nome, andar e cria uma senha. Nas próximas, entra com nome, andar e senha em **Já tenho senha**.
+2. A agenda abre direto, para qualquer pessoa ver. Para reservar, toca num horário livre: na primeira vez, toca em **Primeiro acesso** e cria uma senha com nome e andar; nas próximas, entra em **Já tenho senha**.
 3. Se quiser o ícone da bolinha na tela: Compartilhar → **Adicionar à Tela de Início**.
 
 ## Como funciona no dia a dia
