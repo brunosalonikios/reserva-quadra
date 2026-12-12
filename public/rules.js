@@ -9,6 +9,7 @@ export const RULES = {
   weekdayMaxMin: 120, // segunda a sexta: até 2 horas por pessoa por dia
   weekendMaxMin: 60, // sábado e domingo: até 1 hora por pessoa por dia
   daysAhead: 14, // dá para reservar com até 14 dias de antecedência
+  maxRepeatWeeks: 12, // reserva fixa semanal: até 12 semanas seguidas
 };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -101,7 +102,8 @@ export function overlaps(a, b) {
 
 // Confere uma reserva nova contra o regulamento e as reservas que já existem.
 // Devolve null se estiver tudo certo, ou a mensagem explicando o problema.
-export function checkBooking(booking, existing, person, now) {
+// Nas reservas fixas semanais, só a primeira precisa respeitar a antecedência (repeated: true nas outras).
+export function checkBooking(booking, existing, person, now, { repeated = false } = {}) {
   const { day, start, end } = booking;
   if (!isDate(day)) return 'Data inválida.';
   if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) return 'Horário inválido.';
@@ -110,7 +112,7 @@ export function checkBooking(booking, existing, person, now) {
     return `A quadra funciona das ${fmtTime(RULES.openMin)} às ${fmtTime(RULES.closeMin)}.`;
   }
   if (day < now.day || (day === now.day && start < now.min)) return 'Esse horário já passou.';
-  if (daysBetween(now.day, day) > RULES.daysAhead) {
+  if (!repeated && daysBetween(now.day, day) > RULES.daysAhead) {
     return `Dá para reservar com até ${RULES.daysAhead} dias de antecedência.`;
   }
 

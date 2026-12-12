@@ -51,6 +51,10 @@ function relativeDay(day) {
   return dayLabel(day).toLowerCase();
 }
 
+function shortDate(day) {
+  return `${Number(day.slice(8))}/${day.slice(5, 7)}`;
+}
+
 function initials(name) {
   return name.split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 }
@@ -99,9 +103,8 @@ function neededRange() {
     const mon = mondayOf(state.day);
     return [mon, addDays(mon, 6)];
   }
-  if (state.tab === 'minhas') return [state.now.day, addDays(state.now.day, RULES.daysAhead)];
-  const first = `${state.now.day.slice(0, 7)}-01`;
-  return [first, addDays(first, 30)];
+  if (state.tab === 'minhas') return [state.now.day, addDays(state.now.day, RULES.maxRepeatWeeks * 7)];
+  return [state.now.day, state.now.day];
 }
 
 async function refresh({ quiet = false } = {}) {
@@ -135,7 +138,7 @@ function render() {
   }
   if (state.tab === 'agenda') renderAgenda();
   else if (state.tab === 'minhas') renderMine();
-  else renderClub();
+  else renderRules();
 }
 
 function hero(title) {
@@ -251,7 +254,7 @@ function renderAgenda() {
       return `<button type="button" class="${cls.join(' ')}" data-id="${b.id}"
         style="top:calc(var(--row) * ${top} + 2px);height:calc(var(--row) * ${h} - 4px)">
         <span class="who">${esc(b.name.split(' ')[0])} <small>· ${esc(fmtFloor(b.floor))}</small></span>
-        <span class="when">${fmtTime(b.start)}–${fmtTime(b.end)}</span>
+        <span class="when">${fmtTime(b.start)}–${fmtTime(b.end)}${b.series_id ? ' · ↻ toda semana' : ''}</span>
       </button>`;
     }).join('');
     let nowLine = '';
@@ -261,7 +264,7 @@ function renderAgenda() {
     const head = wide.matches
       ? `<div class="col-head ${isWeekend(d) ? 'weekend' : ''} ${d === state.now.day ? 'today' : ''}">${WEEKDAYS_SHORT[weekdayOf(d)]} ${Number(d.slice(8))}</div>`
       : '';
-    return `<div>${head}<div class="court ${isWeekend(d) ? 'weekend' : ''}" style="height:calc(var(--row) * ${rows})">${slots}${blocks}${nowLine}</div></div>`;
+    return `<div>${head}<div class="court ${isWeekend(d) ? 'weekend' : ''}" style="height:calc(var(--row) * ${rows})">${slots}${blocks}${nowLine}${selectionHtml(d)}</div></div>`;
   }).join('');
 
   const updated = state.loading ? 'carregando…' : 'ao vivo';
@@ -295,9 +298,119 @@ function renderAgenda() {
   }
 }
 
+// ----- Arrastar para escolher a duração -----
+// No computador: clique e arraste. No celular: toque no horário e arraste a alça de baixo.
+
+function maxEnd(day, start) {
+  let end = start;
+  while (end < RULES.closeMin && !checkBooking({ day, start, end: end + RULES.slotMin }, state.bookings, state.me, state.now)) {
+    end += RULES.slotMin;
+  }
+  return end;
+}
+
+function rowPx() {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row')) || 44;
+}
+
+function selectionHtml(day) {
+  const sel = state.sel;
+  if (!sel || sel.day !== day) return '';
+  const top = (sel.start - RULES.openMin) / RULES.slotMin;
+  const h = (sel.end - sel.start) / RULES.slotMin;
+  return `<div class="selection" style="top:calc(var(--row) * ${top} + 2px);height:calc(var(--row) * ${h} - 4px)">
+    <button type="button" class="sel-body" data-sel-open>
+      <span class="sel-time">${fmtTime(sel.start)} – ${fmtTime(sel.end)}</span>
+      <span class="sel-dur">${fmtDuration(sel.end - sel.start)} · toque para reservar</span>
+    </button>
+    <span class="sel-handle" data-sel-handle aria-label="Arraste para mudar a duração"><i></i></span>
+  </div>`;
+}
+
+function paintSelection() {
+  const el = app.querySelector('.selection');
+  const sel = state.sel;
+  if (!el || !sel) return render();
+  const top = (sel.start - RULES.openMin) / RULES.slotMin;
+  const h = (sel.end - sel.start) / RULES.slotMin;
+  el.style.top = `calc(var(--row) * ${top} + 2px)`;
+  el.style.height = `calc(var(--row) * ${h} - 4px)`;
+  el.querySelector('.sel-time').textContent = `${fmtTime(sel.start)} – ${fmtTime(sel.end)}`;
+  const tip = sel.atLimit ? 'limite atingido' : (state.drag?.mouse ? 'solte para reservar' : 'toque para reservar');
+  el.querySelector('.sel-dur').textContent = `${fmtDuration(sel.end - sel.start)} · ${tip}`;
+  el.classList.toggle('limit', Boolean(sel.atLimit));
+}
+
+function startSelection(day, start, end) {
+  const problem = checkBooking({ day, start, end: start + RULES.slotMin }, state.bookings, state.me, state.now);
+  if (problem) { toast(`<b>Out!</b> ${esc(problem)}`, { bad: true }); return false; }
+  const limit = maxEnd(day, start);
+  state.sel = { day, start, end: Math.min(end, limit), limit };
+  render();
+  return true;
+}
+
+function dragTo(clientY) {
+  const sel = state.sel;
+  const court = state.drag?.court;
+  if (!sel || !court) return;
+  const y = clientY - court.getBoundingClientRect().top;
+  const slotEnd = RULES.openMin + Math.ceil(y / rowPx()) * RULES.slotMin;
+  const end = Math.max(sel.start + RULES.slotMin, Math.min(slotEnd, sel.limit));
+  const atLimit = slotEnd > sel.limit;
+  if (end !== sel.end || atLimit !== Boolean(sel.atLimit)) {
+    sel.atLimit = atLimit;
+    sel.end = end;
+    navigator.vibrate?.(5);
+    paintSelection();
+  }
+}
+
+let lastPointer = 'mouse';
+app.addEventListener('pointerdown', (e) => {
+  lastPointer = e.pointerType || 'mouse';
+  const handle = e.target.closest('[data-sel-handle]');
+  if (handle && state.sel) {
+    e.preventDefault();
+    state.drag = { court: handle.closest('.court'), mouse: false };
+    handle.setPointerCapture?.(e.pointerId);
+    return;
+  }
+  const slot = e.target.closest('.slot');
+  if (slot && !slot.disabled && e.pointerType === 'mouse' && e.button === 0) {
+    e.preventDefault();
+    if (!startSelection(slot.dataset.day, Number(slot.dataset.start), Number(slot.dataset.start) + RULES.slotMin)) return;
+    state.drag = { court: app.querySelector(`.slot[data-day="${slot.dataset.day}"]`).closest('.court'), mouse: true };
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!state.drag) return;
+  e.preventDefault();
+  dragTo(e.clientY);
+});
+
+window.addEventListener('pointerup', () => {
+  if (!state.drag) return;
+  const wasMouse = state.drag.mouse;
+  state.drag = null;
+  if (wasMouse && state.sel) {
+    state.skipClick = true;
+    setTimeout(() => { state.skipClick = false; }, 60);
+    const { day, start, end } = state.sel;
+    openNew(day, start, end);
+  } else {
+    paintSelection();
+  }
+});
+
 // ----- Folha de nova reserva -----
 
 // Reservas que contam para a reserva sendo montada (numa alteração, a própria fica de fora).
+function draftOpts() {
+  return { repeated: Boolean(state.draft?.series) };
+}
+
 function others() {
   const id = state.draft?.editId;
   return id ? state.bookings.filter((b) => b.id !== id) : state.bookings;
@@ -306,20 +419,21 @@ function others() {
 function openEdit(id) {
   const b = state.bookings.find((x) => x.id === id);
   if (!b) return;
-  state.draft = { editId: id, day: b.day, start: b.start, end: b.end, error: null, saving: false };
+  state.draft = { editId: id, series: b.series_id, day: b.day, start: b.start, end: b.end, error: null, saving: false };
   showSheet();
   renderSheet();
 }
 
-function openNew(day, start) {
+function openNew(day, start, end = null) {
   if (start != null) {
     const problem = checkBooking({ day, start, end: start + RULES.slotMin }, state.bookings, state.me, state.now);
     if (problem) { toast(`<b>Out!</b> ${esc(problem)}`, { bad: true }); return; }
   }
   const fixedStart = start ?? firstFreeStart(day);
-  state.draft = { day, start: fixedStart, end: null, error: null, saving: false };
+  state.draft = { day, start: fixedStart, end: null, weeks: 1, error: null, saving: false };
   const options = durationOptions(state.draft);
-  state.draft.end = fixedStart + (options.find((o) => !o.disabled)?.min ?? RULES.slotMin);
+  state.draft.end = end && end > fixedStart ? end : fixedStart + (options.find((o) => !o.disabled)?.min ?? RULES.slotMin);
+  state.sel = null;
   showSheet();
   renderSheet();
 }
@@ -336,7 +450,7 @@ function durationOptions(draft) {
   const max = maxMinutesFor(draft.day);
   const list = [];
   for (let min = RULES.slotMin; min <= Math.max(max, RULES.slotMin); min += RULES.slotMin) {
-    const problem = checkBooking({ day: draft.day, start: draft.start, end: draft.start + min }, others(), state.me, state.now);
+    const problem = checkBooking({ day: draft.day, start: draft.start, end: draft.start + min }, others(), state.me, state.now, draftOpts());
     list.push({ min, disabled: Boolean(problem), problem });
   }
   return list;
@@ -345,7 +459,7 @@ function durationOptions(draft) {
 function startOptions(day) {
   const list = [];
   for (let m = RULES.openMin; m < RULES.closeMin; m += RULES.slotMin) {
-    const free = !checkBooking({ day, start: m, end: m + RULES.slotMin }, others(), state.me, state.now);
+    const free = !checkBooking({ day, start: m, end: m + RULES.slotMin }, others(), state.me, state.now, draftOpts());
     if (free) list.push(m);
   }
   return list;
@@ -362,7 +476,7 @@ function renderSheet() {
   if (!okOptions.some((o) => d.start + o.min === d.end)) d.end = okOptions.length ? d.start + okOptions[0].min : null;
   const max = maxMinutesFor(d.day);
   const blocked = !starts.length
-    ? (checkBooking({ day: d.day, start: d.start, end: d.start + RULES.slotMin }, others(), state.me, state.now) || 'Não sobrou horário livre nesse dia.')
+    ? (checkBooking({ day: d.day, start: d.start, end: d.start + RULES.slotMin }, others(), state.me, state.now, draftOpts()) || 'Não sobrou horário livre nesse dia.')
     : (!okOptions.length ? options[0]?.problem : null);
 
   box.innerHTML = `
@@ -382,14 +496,30 @@ function renderSheet() {
       ${options.map((o) => `<button type="button" class="choice" data-min="${o.min}" aria-pressed="${d.end === d.start + o.min}" ${o.disabled ? 'disabled' : ''}>${fmtDuration(o.min)}</button>`).join('')}
     </div>
     <p class="hint">${isWeekend(d.day) ? 'Fim de semana' : 'De segunda a sexta'}: até ${fmtDuration(max)} por pessoa no dia.</p>
+    ${d.editId ? (d.series ? '<p class="hint">Essa reserva faz parte de uma série semanal. A mudança vale só para este dia.</p>' : '') : `
+    <label class="repeat">
+      <input type="checkbox" id="repeat" ${d.weeks > 1 ? 'checked' : ''}>
+      <span><b>Repetir toda ${esc(WEEKDAYS[weekdayOf(d.day)].toLowerCase())}</b><small>Reserva fixa, por exemplo para aula ou jogo da turma</small></span>
+    </label>
+    ${d.weeks > 1 ? `<div class="field"><label for="weeks">Por quantas semanas</label>
+      <select id="weeks">${Array.from({ length: RULES.maxRepeatWeeks - 1 }, (_, i) => i + 2).map((w) => `<option value="${w}" ${w === d.weeks ? 'selected' : ''}>${w} semanas (até ${esc(dayLabel(addDays(d.day, 7 * (w - 1)), { weekday: false }))})</option>`).join('')}</select></div>` : ''}`}
     ${d.end ? `<div class="summary"><span class="ball" style="font-size:32px"></span><div>
       <div class="big">${fmtTime(d.start)} – ${fmtTime(d.end)}</div>
+      ${d.weeks > 1 ? `<div class="small"><b>Toda ${esc(WEEKDAYS[weekdayOf(d.day)].toLowerCase())}, ${d.weeks} semanas</b></div>` : ''}
       <div class="muted small">${esc(state.me.name)} · ${esc(fmtFloor(state.me.floor))}</div></div></div>` : ''}
     <div class="stack">
       <button class="btn ball-btn block" type="button" data-save ${d.end && !d.saving ? '' : 'disabled'}>${d.saving ? 'Salvando…' : (d.editId ? 'Salvar novo horário' : 'Reservar a quadra')}</button>
       <button class="btn ghost block" type="button" data-close>Cancelar</button>
     </div>`;
 
+  box.querySelector('#repeat')?.addEventListener('change', (e) => {
+    d.weeks = e.target.checked ? 4 : 1;
+    renderSheet();
+  });
+  box.querySelector('#weeks')?.addEventListener('change', (e) => {
+    d.weeks = Number(e.target.value);
+    renderSheet();
+  });
   box.querySelector('#start')?.addEventListener('change', (e) => {
     const duration = d.end ? d.end - d.start : RULES.slotMin;
     d.start = Number(e.target.value);
@@ -406,13 +536,26 @@ async function saveDraft() {
   d.error = null;
   renderSheet();
   try {
-    const body = JSON.stringify({ day: d.day, start: d.start, end: d.end });
+    const body = JSON.stringify({ day: d.day, start: d.start, end: d.end, repeat_weeks: d.editId ? 1 : d.weeks });
+    let result = null;
     if (d.editId) await api(`/api/bookings/${d.editId}`, { method: 'PUT', body });
-    else await api('/api/bookings', { method: 'POST', body });
+    else result = await api('/api/bookings', { method: 'POST', body });
     closeSheet();
     celebrate();
-    const what = d.editId ? 'Horário alterado' : 'Quadra reservada';
-    toast(`<span class="ball"></span><span><b>Ace!</b> ${what}: ${esc(relativeDay(d.day))}, das ${fmtTime(d.start)} às ${fmtTime(d.end)}.</span>`);
+    const hours = `das ${fmtTime(d.start)} às ${fmtTime(d.end)}`;
+    if (d.editId) {
+      toast(`<span class="ball"></span><b>Ace!</b> Horário alterado: ${esc(relativeDay(d.day))}, ${hours}.`);
+    } else if (d.weeks > 1) {
+      const wd = WEEKDAYS[weekdayOf(d.day)].toLowerCase();
+      const skipped = result?.skipped || [];
+      let msg = `<span class="ball"></span><b>Ace!</b> Reservado toda ${esc(wd)}, ${hours}: ${result?.created?.length || 0} semanas.`;
+      if (skipped.length) {
+        msg += ` Ficaram de fora: ${skipped.map((x) => `${esc(shortDate(x.day))} (${esc(x.reason.replace(/\.$/, '').replace(/^Esse horário já é de /, 'já é de '))})`).join('; ')}.`;
+      }
+      toast(msg, { bad: skipped.length > 0 });
+    } else {
+      toast(`<span class="ball"></span><b>Ace!</b> Quadra reservada ${esc(relativeDay(d.day))}, ${hours}.`);
+    }
     await refresh({ quiet: true });
   } catch (err) {
     d.saving = false;
@@ -444,8 +587,10 @@ function openDetails(id) {
       </div>
     </div>
     <div class="stack">
-      ${mine && !over ? `<button class="btn block" type="button" data-edit="${b.id}">Alterar horário</button>
-        <button class="btn danger block" type="button" data-cancel="${b.id}">Cancelar reserva</button>` : ''}
+      ${b.series_id ? `<p class="muted small" style="text-align:center;margin:0">↻ Reserva fixa: toda ${esc(WEEKDAYS[weekdayOf(b.day)].toLowerCase())}, ${fmtTime(b.start)} – ${fmtTime(b.end)}</p>` : ''}
+      ${mine && !over ? `<button class="btn block" type="button" data-edit="${b.id}">Alterar horário${b.series_id ? ' deste dia' : ''}</button>
+        <button class="btn danger block" type="button" data-cancel="${b.id}">${b.series_id ? 'Cancelar só este dia' : 'Cancelar reserva'}</button>
+        ${b.series_id ? `<button class="btn danger block" type="button" data-cancel="${b.id}" data-serie="1">Cancelar este e os próximos</button>` : ''}` : ''}
       ${!mine && !over ? '<p class="muted small" style="text-align:center">Só quem fez a reserva pode alterar ou cancelar.</p>' : ''}
       <button class="btn ghost block" type="button" data-close>Fechar</button>
     </div>`;
@@ -453,6 +598,8 @@ function openDetails(id) {
 }
 
 async function cancelBooking(id, button) {
+  const serie = button.dataset.serie === '1';
+  const label = button.textContent;
   if (button.dataset.confirm !== '1') {
     button.dataset.confirm = '1';
     button.textContent = 'Toque de novo para confirmar';
@@ -461,14 +608,16 @@ async function cancelBooking(id, button) {
   button.disabled = true;
   button.textContent = 'Cancelando…';
   try {
-    await api(`/api/bookings/${id}`, { method: 'DELETE' });
+    const res = await api(`/api/bookings/${id}${serie ? '?serie=1' : ''}`, { method: 'DELETE' });
     closeSheet();
-    toast('Reserva cancelada. O horário ficou livre para os vizinhos.');
+    toast(res.removed > 1
+      ? `${res.removed} reservas canceladas. Os horários ficaram livres para os vizinhos.`
+      : 'Reserva cancelada. O horário ficou livre para os vizinhos.');
     await refresh({ quiet: true });
   } catch (err) {
     button.disabled = false;
     button.dataset.confirm = '';
-    button.textContent = 'Cancelar reserva';
+    button.textContent = label;
     toast(esc(err.message), { bad: true });
   }
 }
@@ -484,11 +633,9 @@ function gameItem(b, { cancel = true } = {}) {
     <div class="date-box ${isWeekend(b.day) ? 'weekend' : ''}"><div class="wd">${WEEKDAYS_SHORT[weekdayOf(b.day)]}</div><div class="num">${Number(dd)}</div></div>
     <div class="info">
       <div class="t">${fmtTime(b.start)} – ${fmtTime(b.end)}</div>
-      <div class="muted small">${esc(relativeDay(b.day))} · ${fmtDuration(b.end - b.start)}</div>
+      <div class="muted small">${esc(relativeDay(b.day))} · ${fmtDuration(b.end - b.start)}${b.series_id ? ' · ↻ toda semana' : ''}</div>
     </div>
-    ${cancel && !isOver(b) ? `<div class="stack" style="gap:6px">
-      <button class="btn ghost small" type="button" data-edit="${b.id}">Alterar</button>
-      <button class="btn danger small" type="button" data-cancel="${b.id}">Cancelar</button></div>` : ''}
+    ${cancel && !isOver(b) ? `<button class="btn ghost small" type="button" data-id="${b.id}">Gerenciar</button>` : ''}
   </li>`;
 }
 
@@ -515,46 +662,21 @@ function renderMine() {
     <p class="muted small" style="margin-top:10px">Se outra pessoa da casa for usar este celular, toque em Trocar e entre com o nome dela.</p>`;
 }
 
-// ----- Clube: placar e regulamento -----
+// ----- Regulamento -----
 
-function renderClub() {
-  const month = state.now.day.slice(0, 7);
-  const played = state.bookings.filter((b) => b.day.startsWith(month));
-  const totals = new Map();
-  for (const b of played) {
-    const key = `${b.name.toLowerCase()}|${b.floor.toLowerCase()}`;
-    const t = totals.get(key) || { name: b.name, floor: b.floor, min: 0, games: 0 };
-    t.min += b.end - b.start;
-    t.games += 1;
-    totals.set(key, t);
-  }
-  const ranking = [...totals.values()].sort((a, b) => b.min - a.min || b.games - a.games).slice(0, 10);
-  const medal = ['🥇', '🥈', '🥉'];
-  const board = ranking.length
-    ? ranking.map((t, i) => `<div class="score-row ${samePerson(t, state.me) ? 'me' : ''}">
-        <span class="pos">${medal[i] || i + 1}</span>
-        <span class="nm">${esc(t.name)} <small>· ${esc(fmtFloor(t.floor))}</small></span>
-        <span class="hrs">${fmtDuration(t.min)}</span>
-      </div>`).join('')
-    : '<div class="score-row"><span class="nm">Ninguém jogou ainda este mês. O primeiro saque é seu!</span></div>';
-
-  const monthName = MONTHS[Number(month.slice(5)) - 1];
+function renderRules() {
   app.innerHTML = `
-    ${hero('Clube da quadra')}
-    <h2 class="section">Placar de ${monthName}</h2>
-    <div class="scoreboard">
-      <div class="head"><span>Jogador</span><span>Tempo de quadra</span></div>
-      ${state.loading ? '<div class="score-row"><span class="nm">Carregando…</span></div>' : board}
-    </div>
-
-    <h2 class="section">Regulamento</h2>
+    ${hero('Regulamento')}
+    <h2 class="section">Regras da quadra</h2>
     <div class="card">
       <ul class="rules">
         <li>A quadra funciona das <b>${fmtTime(RULES.openMin)} às ${fmtTime(RULES.closeMin)}</b>, em blocos de ${RULES.slotMin} minutos.</li>
         <li><b>Sábado e domingo:</b> no máximo <b>${fmtDuration(RULES.weekendMaxMin)}</b> por pessoa no dia.</li>
         <li><b>Segunda a sexta:</b> até <b>${fmtDuration(RULES.weekdayMaxMin)}</b> por pessoa no dia.</li>
         <li>Dá para reservar com até <b>${RULES.daysAhead} dias</b> de antecedência.</li>
+        <li>Reserva fixa (toda semana no mesmo horário): até <b>${RULES.maxRepeatWeeks} semanas</b> seguidas. As regras valem para cada dia.</li>
         <li>Um horário só pode ter uma reserva. Se alguém reservar primeiro, o app avisa.</li>
+        <li>Só quem fez a reserva pode alterar ou cancelar.</li>
         <li>Não vai jogar? Cancele pelo app para liberar o horário aos vizinhos.</li>
       </ul>
     </div>
@@ -587,14 +709,25 @@ async function share() {
 app.addEventListener('click', (e) => {
   const t = e.target.closest('button');
   if (!t) return;
-  if (t.dataset.day && t.classList.contains('day-chip')) { state.day = t.dataset.day; refresh({ quiet: true }); render(); return; }
+  if (state.skipClick && !t.classList.contains('slot')) state.skipClick = false;
+  if (t.dataset.day && t.classList.contains('day-chip')) { state.sel = null; state.day = t.dataset.day; refresh({ quiet: true }); render(); return; }
   if (t.dataset.week) {
+    state.sel = null;
     state.day = addDays(state.day, Number(t.dataset.week) * 7);
     refresh();
     return;
   }
   if ('today' in t.dataset) { state.day = state.now.day; state.scrolled = false; refresh(); return; }
-  if (t.classList.contains('slot')) { openNew(t.dataset.day, Number(t.dataset.start)); return; }
+  if (t.classList.contains('slot')) {
+    if (state.skipClick) { state.skipClick = false; return; }
+    const day = t.dataset.day;
+    const start = Number(t.dataset.start);
+    if (lastPointer === 'mouse') { openNew(day, start); return; } // teclado
+    // Celular: mostra a seleção com a alça para arrastar (começa com 1h ou o que couber).
+    startSelection(day, start, start + 60);
+    return;
+  }
+  if ('selOpen' in t.dataset && state.sel) { const { day, start, end } = state.sel; openNew(day, start, end); return; }
   if (t.dataset.id) { openDetails(Number(t.dataset.id)); return; }
   if (t.dataset.cancel) { cancelBooking(Number(t.dataset.cancel), t); return; }
   if (t.dataset.edit) { openEdit(Number(t.dataset.edit)); return; }
@@ -634,7 +767,7 @@ wide.addEventListener('change', () => render());
 
 // Atualiza sozinho: todo mundo vê as reservas novas sem precisar recarregar.
 setInterval(() => {
-  if (document.visibilityState === 'visible' && state.me && sheet.hidden) refresh({ quiet: true });
+  if (document.visibilityState === 'visible' && state.me && sheet.hidden && !state.drag) refresh({ quiet: true });
 }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && state.me) refresh({ quiet: true });

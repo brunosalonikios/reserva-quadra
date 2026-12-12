@@ -1,7 +1,7 @@
 // Servidor do app: guarda as reservas no banco (D1) e entrega as telas (pasta public).
 
 import {
-  RULES, checkBooking, isDate, normalizeFloor, normalizeName, nowIn, samePerson,
+  RULES, addDays, checkBooking, isDate, normalizeFloor, normalizeName, nowIn, samePerson,
 } from '../public/rules.js';
 
 export default {
@@ -37,24 +37,35 @@ async function route(request, env, url) {
   if (path === '/api/bookings' && method === 'POST') {
     const person = personOf(request);
     const body = await readJson(request);
-    const booking = { day: String(body.day || ''), start: Number(body.start), end: Number(body.end) };
+    const first = { day: String(body.day || ''), start: Number(body.start), end: Number(body.end) };
+    const weeks = Math.min(Math.max(Math.trunc(Number(body.repeat_weeks)) || 1, 1), RULES.maxRepeatWeeks);
+    const seriesId = weeks > 1 ? crypto.randomUUID() : null;
+    const now = nowIn(tz);
 
-    const existing = isDate(booking.day) ? await bookingsOn(env, booking.day) : [];
-    const problem = checkBooking(booking, existing, person, nowIn(tz));
-    if (problem) return json({ error: problem }, problem.includes('já é de') ? 409 : 400);
-
-    // Só grava se ninguém tiver pego esse horário no meio do caminho (duas pessoas ao mesmo tempo).
-    const row = await env.DB.prepare(
-      `INSERT INTO bookings (day, start_min, end_min, name, floor)
-       SELECT ?1, ?2, ?3, ?4, ?5
-       WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE day = ?1 AND start_min < ?3 AND end_min > ?2)
-       RETURNING *`,
-    ).bind(booking.day, booking.start, booking.end, person.name, person.floor).first();
-    if (!row) {
-      const again = await bookingsOn(env, booking.day);
-      return json({ error: checkBooking(booking, again, person, nowIn(tz)) || 'Esse horário acabou de ser reservado.' }, 409);
+    const created = [];
+    const skipped = [];
+    for (let i = 0; i < weeks; i++) {
+      const booking = { ...first, day: i ? addDays(first.day, 7 * i) : first.day };
+      const existing = isDate(booking.day) ? await bookingsOn(env, booking.day) : [];
+      let problem = checkBooking(booking, existing, person, now, { repeated: i > 0 });
+      if (!problem) {
+        // Só grava se ninguém tiver pego esse horário no meio do caminho (duas pessoas ao mesmo tempo).
+        const row = await env.DB.prepare(
+          `INSERT INTO bookings (day, start_min, end_min, name, floor, series_id)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6
+           WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE day = ?1 AND start_min < ?3 AND end_min > ?2)
+           RETURNING *`,
+        ).bind(booking.day, booking.start, booking.end, person.name, person.floor, seriesId).first();
+        if (row) created.push(rowToBooking(row));
+        else problem = 'Esse horário acabou de ser reservado.';
+      }
+      if (problem) {
+        // A primeira data precisa dar certo; nas seguintes, pula a semana que não der.
+        if (i === 0) return json({ error: problem }, /já é de|acabou de ser/.test(problem) ? 409 : 400);
+        skipped.push({ day: booking.day, reason: problem });
+      }
     }
-    return json(rowToBooking(row), 201);
+    return json({ created, skipped }, 201);
   }
 
   const match = path.match(/^\/api\/bookings\/(\d+)$/);
@@ -72,14 +83,21 @@ async function route(request, env, url) {
     }
 
     if (method === 'DELETE') {
+      if (url.searchParams.get('serie') === '1' && booking.series_id) {
+        // Cancela esta e as próximas da série (as que já aconteceram ficam).
+        const { meta } = await env.DB.prepare(
+          'DELETE FROM bookings WHERE series_id = ? AND (day > ? OR (day = ? AND end_min > ?)) AND day >= ?',
+        ).bind(booking.series_id, now.day, now.day, now.min, booking.day).run();
+        return json({ ok: true, removed: meta.changes });
+      }
       await env.DB.prepare('DELETE FROM bookings WHERE id = ?').bind(booking.id).run();
-      return json({ ok: true });
+      return json({ ok: true, removed: 1 });
     }
 
     const body = await readJson(request);
     const changed = { day: String(body.day || ''), start: Number(body.start), end: Number(body.end) };
     const others = isDate(changed.day) ? (await bookingsOn(env, changed.day)).filter((b) => b.id !== booking.id) : [];
-    const problem = checkBooking(changed, others, person, now);
+    const problem = checkBooking(changed, others, person, now, { repeated: Boolean(booking.series_id) && changed.day === booking.day });
     if (problem) return json({ error: problem }, problem.includes('já é de') ? 409 : 400);
     const updated = await env.DB.prepare(
       `UPDATE bookings SET day = ?1, start_min = ?2, end_min = ?3
@@ -102,7 +120,7 @@ async function bookingsOn(env, day) {
 function rowToBooking(row) {
   return {
     id: row.id, day: row.day, start: row.start_min, end: row.end_min,
-    name: row.name, floor: row.floor, created_at: row.created_at,
+    name: row.name, floor: row.floor, created_at: row.created_at, series_id: row.series_id || null,
   };
 }
 
