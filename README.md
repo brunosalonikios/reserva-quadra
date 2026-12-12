@@ -41,9 +41,10 @@ Resumo: crie os segredos `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID` no Git
 
 ## Administração
 
-A administração (Sergio e Damião) entra por um endereço escondido: o link do app com `#admin` no fim
-(`https://reserva-quadra.brunosalonikios1.workers.dev/#admin`). Lá entram com o próprio nome e a
-**senha de administrador**, e o app vira o modo administrador:
+O administrador é o **Damião** (zelador). Ele entra pela mesma tela de login dos moradores, em
+"Já tenho senha": escreve **Damião** no nome (o campo do andar some) e a **senha de administrador**.
+O app reconhece e abre o modo administrador. Esse login não funciona como morador, e ninguém mais
+consegue criar um cadastro com o nome Damião. No modo administrador dá para:
 
 - bloquear horários (manutenção, limpeza, evento), inclusive toda semana;
 - cancelar ou mudar qualquer reserva (o morador recebe um aviso no celular se a reserva for cancelada);

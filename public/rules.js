@@ -99,6 +99,12 @@ export function normalizeFloor(text) {
   return /^0+\d/.test(f) ? String(Number(f)) : f;
 }
 
+// O administrador do app (zelador). Entra pelo login normal com a senha de administrador.
+export const ADMIN_NAME = 'Damião';
+export function isAdminName(name) {
+  return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() === 'damiao';
+}
+
 export function samePerson(a, b) {
   return a.name.toLowerCase() === b.name.toLowerCase() && a.floor.toLowerCase() === b.floor.toLowerCase();
 }

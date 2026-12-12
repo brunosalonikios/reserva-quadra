@@ -3,7 +3,7 @@
 import {
   RULES, checkBooking, seriesDays, isDate, nowIn, samePerson,
 } from '../public/rules.js';
-import { adminLogin, login, logout, readCredentials, register, userFromToken } from './auth.js';
+import { login, logout, readCredentials, register, userFromToken } from './auth.js';
 import { getVapid, notifyFreed, rememberOrigin, runScheduled, sendToUsers } from './notify.js';
 
 export default {
@@ -37,10 +37,6 @@ async function route(request, env, url, ctx) {
   }
   if (path === '/api/login' && method === 'POST') {
     const r = await login(env, readCredentials(await readJson(request)));
-    return json(r.body, r.status);
-  }
-  if (path === '/api/admin/login' && method === 'POST') {
-    const r = await adminLogin(env, await readJson(request));
     return json(r.body, r.status);
   }
   if (path === '/api/logout' && method === 'POST') {
