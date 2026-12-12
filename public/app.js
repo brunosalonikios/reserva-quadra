@@ -760,7 +760,9 @@ app.addEventListener('click', (e) => {
   if (t.dataset.day && t.classList.contains('day-chip')) { state.sel = null; state.day = t.dataset.day; refresh({ quiet: true }); render(); return; }
   if (t.dataset.week) {
     state.sel = null;
-    state.day = addDays(state.day, Number(t.dataset.week) * 7);
+    // Ao trocar de semana, abre sempre na segunda-feira (ou em hoje, se for a semana atual).
+    const monday = addDays(mondayOf(state.day), Number(t.dataset.week) * 7);
+    state.day = monday === mondayOf(state.now.day) ? state.now.day : monday;
     refresh();
     return;
   }
