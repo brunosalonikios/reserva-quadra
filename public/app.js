@@ -752,9 +752,7 @@ function renderRules() {
         <li>A quadra funciona das <b>${fmtTime(RULES.openMin)} às ${fmtTime(RULES.closeMin)}</b>, em blocos de ${RULES.slotMin} minutos.</li>
         <li><b>Sábado e domingo:</b> no máximo <b>${fmtDuration(RULES.weekendMaxMin)}</b> por pessoa no dia.</li>
         <li><b>Segunda a sexta:</b> até <b>${fmtDuration(RULES.weekdayMaxMin)}</b> por pessoa no dia.</li>
-        <li>Dá para reservar para qualquer data futura.</li>
-        <li>Reserva fixa (toda semana no mesmo horário) vale até <b>31 de dezembro</b>. Todo <b>1º de janeiro</b> as reservas fixas recomeçam do zero e cada pessoa marca de novo. As regras valem para cada dia.</li>
-        <li>Um horário só pode ter uma reserva. Se alguém reservar primeiro, o app avisa.</li>
+        <li>Reserva fixa (toda semana no mesmo horário) vale até <b>31 de dezembro</b>. Todo <b>1º de janeiro</b> as reservas fixas recomeçam do zero e cada pessoa marca de novo.</li>
         <li><b>Tolerância de 10 minutos:</b> se quem reservou não chegar até 10 minutos depois do início, o horário fica livre para outro morador usar.</li>
         <li>Só quem fez a reserva pode alterar ou cancelar.</li>
         <li>Não vai jogar? Cancele pelo app para liberar o horário aos vizinhos.</li>
