@@ -128,12 +128,21 @@ async function refresh({ quiet = false } = {}) {
     const data = await api(`/api/bookings?from=${from}&to=${to}`);
     // Se a pessoa trocou de semana enquanto carregava, ignora esta resposta.
     if (neededRange().join('|') !== key) return;
-    state.now = data.now || nowIn();
+    // Na atualização automática, só redesenha a tela se algo mudou (evita a tela "piscar").
+    const sig = JSON.stringify([data.bookings, data.watched]);
+    const newNow = data.now || nowIn();
+    const changed = sig !== state.sig || state.range !== key;
+    const minuteChanged = newNow.day !== state.now.day || newNow.min !== state.now.min;
+    state.sig = sig;
+    if (quiet && !changed && !(minuteChanged && state.tab === 'agenda')) { state.now = newNow; return; }
+    state.now = newNow;
     state.bookings = data.bookings;
     state.watched = new Set(data.watched || []);
     state.range = key;
     state.loading = false;
     if (!sheet.hidden && state.draft) renderSheet();
+    // O painel de administração e o regulamento não dependem das reservas.
+    if (quiet && (state.tab === 'regras' || (state.tab === 'minhas' && isAdmin()))) return;
     render();
   } catch (err) {
     state.loading = false;
@@ -373,6 +382,8 @@ function needLogin(pending = null) {
 }
 
 function forgetMe() {
+  state.adminUsers = null;
+  state.pushHtml = null;
   if (state.me && !state.me.admin) localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: state.me.name, floor: state.me.floor }));
   localStorage.removeItem(STORE_KEY);
   state.me = null;
@@ -929,19 +940,26 @@ function renderMine() {
     <p class="muted small" style="margin-top:10px">Se outra pessoa da casa for usar este celular, toque em Sair e ela entra com o nome e a senha dela.</p>
 `;
 
-  pushCard().then((html) => { const box = document.getElementById('push-card'); if (box) box.innerHTML = html; });
+  const pushBox = document.getElementById('push-card');
+  if (state.pushHtml != null) pushBox.innerHTML = state.pushHtml;
+  pushCard().then((html) => { state.pushHtml = html; const box = document.getElementById('push-card'); if (box) box.innerHTML = html; });
 }
 
-async function loadAdminUsers() {
-  const box = document.getElementById('admin-users');
-  try {
-    const users = await api('/api/admin/users');
-    if (!box.isConnected) return;
-    box.innerHTML = users.map((u) => `<div class="card profile small-card">
+function adminUsersHtml(users) {
+  return users.map((u) => `<div class="card profile small-card">
       <div class="avatar small">${esc(initials(u.name))}</div>
       <div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="muted small">${esc(fmtFloor(u.floor))}</div></div>
       ${`<button class="btn danger small" type="button" data-reset-user="${u.id}" data-name="${esc(u.name)}">Apagar senha</button>`}
     </div>`).join('') || '<div class="muted small">Ninguém cadastrado ainda.</div>';
+}
+
+async function loadAdminUsers() {
+  const box = document.getElementById('admin-users');
+  if (state.adminUsers) box.innerHTML = adminUsersHtml(state.adminUsers);
+  try {
+    const users = await api('/api/admin/users');
+    state.adminUsers = users;
+    if (box.isConnected) box.innerHTML = adminUsersHtml(users);
   } catch (err) {
     box.innerHTML = `<div class="muted small">${esc(err.message)}</div>`;
   }
