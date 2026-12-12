@@ -46,7 +46,7 @@ Mande o link no grupo do condomínio. Cada pessoa:
 ## Como funciona no dia a dia
 
 - **Agenda**: toque num horário livre e arraste a alça para baixo para escolher a duração (no computador, é só clicar e arrastar). Depois toque na seleção para confirmar. Na tela de confirmação dá para ajustar o horário e a duração também. Sábados e domingos aparecem em cor de saibro e aceitam no máximo 1 hora por pessoa.
-- **Reserva fixa**: na confirmação, marque **Repetir toda segunda** (ou o dia escolhido) e diga por quantas semanas, até 12. Se alguma semana já estiver ocupada, o app reserva as outras e avisa quais ficaram de fora.
+- **Reserva fixa**: na confirmação, marque **Repetir toda segunda** (ou o dia escolhido) e ela vale toda semana até 31 de dezembro. Todo 1º de janeiro as reservas fixas recomeçam do zero. Se alguma semana já estiver ocupada, o app reserva as outras e avisa quais ficaram de fora.
 - Toque numa reserva para ver quem marcou. Se for sua, dá para **alterar o horário** ou **cancelar**. A dos outros só quem marcou pode mexer.
 - **Meus jogos**: suas próximas reservas. Numa reserva fixa, dá para cancelar só um dia ou aquele dia e os próximos.
-- **Regras**: o regulamento e o botão para compartilhar o link.
+- **Regulamento**: as regras da quadra e o botão para compartilhar o link.

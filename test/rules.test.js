@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkBooking, isWeekend, mondayOf, nowIn, normalizeFloor, fmtDuration } from '../public/rules.js';
+import { checkBooking, seriesDays, isWeekend, mondayOf, nowIn, normalizeFloor, fmtDuration } from '../public/rules.js';
 
 const ana = { name: 'Ana', floor: '7' };
 const now = { day: '2026-12-14', min: 8 * 60 }; // segunda, 08:00
@@ -43,7 +43,6 @@ test('horário de funcionamento, passado e antecedência', () => {
   assert.match(checkBooking({ day: '2026-12-15', start: h(21.5), end: h(22.5) }, [], ana, now), /funciona/);
   assert.match(checkBooking({ day: '2026-12-14', start: h(7.5), end: h(8.5) }, [], ana, now), /passou/);
   assert.match(checkBooking({ day: '2026-12-13', start: h(9), end: h(10) }, [], ana, now), /passou/);
-  assert.match(checkBooking({ day: '2026-12-29', start: h(9), end: h(10) }, [], ana, now), /antecedência/);
   assert.match(checkBooking({ day: '2026-12-15', start: h(9) + 10, end: h(10) }, [], ana, now), /blocos/);
   assert.match(checkBooking({ day: '2026-02-30', start: h(9), end: h(10) }, [], ana, now), /Data/);
 });
@@ -60,10 +59,13 @@ test('hora no fuso de São Paulo', () => {
   assert.deepEqual(nowIn('America/Sao_Paulo', new Date('2026-12-14T02:30:00Z')), { day: '2026-12-13', min: 23 * 60 + 30 });
 });
 
-test('reserva fixa semanal pode passar da antecedência nas semanas seguintes', () => {
-  const far = { day: '2027-01-11', start: h(19), end: h(20) };
-  assert.match(checkBooking(far, [], ana, now), /antecedência/);
-  assert.equal(checkBooking(far, [], ana, now, { repeated: true }), null);
-  // mas as outras regras continuam valendo
-  assert.match(checkBooking({ day: '2027-01-16', start: h(9), end: h(11) }, [], ana, now, { repeated: true }), /1h/);
+test('reserva fixa vai até 31 de dezembro do mesmo ano', () => {
+  const days = seriesDays('2026-12-14');
+  assert.deepEqual(days, ['2026-12-14', '2026-12-21', '2026-12-28']);
+  assert.equal(seriesDays('2027-01-04').length, 52);
+  assert.equal(seriesDays('2027-01-04').at(-1), '2027-12-27');
+});
+
+test('sem limite de antecedência', () => {
+  assert.equal(checkBooking({ day: '2027-06-01', start: h(9), end: h(10) }, [], ana, now), null);
 });
