@@ -393,3 +393,8 @@ nav#tabs button[aria-current="page"] { background: var(--ball); color: var(--cou
 .court { user-select: none; -webkit-user-select: none; }
 .selection.limit { border-color: var(--clay); }
 .selection.limit .sel-dur { color: #7a2410; opacity: 1; font-weight: 700; }
+
+/* Entrar / Primeiro acesso */
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 999px; background: var(--surface-2); margin-bottom: 18px; }
+.seg button { border: 0; background: transparent; border-radius: 999px; padding: 10px; font-weight: 700; color: var(--muted); }
+.seg button[aria-selected="true"] { background: var(--court-dark); color: var(--ball); }

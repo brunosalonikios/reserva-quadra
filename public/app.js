@@ -35,7 +35,7 @@ function esc(text) {
 function loadMe() {
   try {
     const me = JSON.parse(localStorage.getItem(STORE_KEY));
-    return me && me.name && me.floor ? me : null;
+    return me && me.name && me.floor && me.token ? me : null;
   } catch { return null; }
 }
 
@@ -83,10 +83,7 @@ function celebrate() {
 
 async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json' };
-  if (state.me) {
-    headers['X-Nome'] = encodeURIComponent(state.me.name);
-    headers['X-Andar'] = encodeURIComponent(state.me.floor);
-  }
+  if (state.me) headers.Authorization = `Bearer ${state.me.token}`;
   let res;
   try {
     res = await fetch(path, { ...options, headers });
@@ -94,6 +91,11 @@ async function api(path, options = {}) {
     throw Object.assign(new Error('Sem conexão. Confira a internet e tente de novo.'), { status: 0 });
   }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && state.me && !options.public) {
+    // Sessão perdida (ex.: saiu em outro lugar): volta para a entrada.
+    forgetMe();
+    render();
+  }
   if (!res.ok) throw Object.assign(new Error(data.error || 'Algo deu errado.'), { status: res.status });
   return data;
 }
@@ -157,36 +159,81 @@ function hero(title) {
 
 function renderLogin() {
   const last = loadLastTyped();
+  const first = state.loginMode === 'first';
   app.innerHTML = `
     <section class="login">
       <div class="court-art"><div class="lines"></div><div class="net-line"></div><span class="ball"></span></div>
       <h1>Reserva da Quadra de Tênis</h1>
       <p class="lead">A agenda da quadra, igual para todos os apartamentos. Quem reserva aqui aparece na hora para todo mundo.</p>
+      <div class="seg" role="tablist">
+        <button type="button" role="tab" data-mode="login" aria-selected="${!first}">Já tenho senha</button>
+        <button type="button" role="tab" data-mode="first" aria-selected="${first}">Primeiro acesso</button>
+      </div>
       <form id="login-form" autocomplete="on">
         <div class="row2">
           <div class="field">
             <label for="name">Seu nome</label>
-            <input id="name" name="name" required maxlength="40" autocomplete="name" placeholder="Ex.: Ana Souza" value="${esc(last.name)}">
+            <input id="name" name="name" required maxlength="40" autocomplete="username" placeholder="Ex.: Ana Souza" value="${esc(last.name)}">
           </div>
           <div class="field">
             <label for="floor">Andar</label>
             <input id="floor" name="floor" required maxlength="20" inputmode="text" placeholder="Ex.: 7" value="${esc(last.floor)}">
           </div>
         </div>
-        <button class="btn ball-btn block" type="submit">Entrar em quadra</button>
-        <p class="muted small" style="margin-top:14px;text-align:center">Use sempre o mesmo nome e andar: é assim que o app sabe quais reservas são suas.</p>
+        <div class="field">
+          <label for="password">${first ? 'Crie uma senha' : 'Senha'}</label>
+          <input id="password" name="password" type="password" required minlength="4" maxlength="100"
+            autocomplete="${first ? 'new-password' : 'current-password'}" placeholder="${first ? 'Pelo menos 4 caracteres' : ''}">
+        </div>
+        ${first ? `<div class="field">
+          <label for="password2">Repita a senha</label>
+          <input id="password2" name="password2" type="password" required minlength="4" maxlength="100" autocomplete="new-password">
+        </div>` : ''}
+        <button class="btn ball-btn block" type="submit">${first ? 'Criar meu acesso' : 'Entrar em quadra'}</button>
+        <p class="muted small" style="margin-top:14px;text-align:center">${first
+          ? 'Use seu nome e andar de sempre. A senha é só sua: com ela ninguém mexe nas suas reservas.'
+          : 'Primeira vez aqui? Toque em <b>Primeiro acesso</b> para criar sua senha.'}</p>
       </form>
     </section>`;
-  document.getElementById('login-form').addEventListener('submit', (e) => {
+  app.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+    const f = document.getElementById('login-form');
+    localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: f.name.value, floor: f.floor.value }));
+    state.loginMode = b.dataset.mode;
+    renderLogin();
+  }));
+  document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = normalizeName(e.target.name.value);
-    const floor = normalizeFloor(e.target.floor.value);
+    const f = e.target;
+    const name = normalizeName(f.name.value);
+    const floor = normalizeFloor(f.floor.value);
+    const password = f.password.value;
     if (!name || !floor) return toast('Preencha seu nome e o andar.', { bad: true });
-    state.me = { name, floor };
-    localStorage.setItem(STORE_KEY, JSON.stringify(state.me));
-    toast(`<span class="ball"></span>Boas-vindas à quadra, <b>${esc(name.split(' ')[0])}</b>!`);
-    refresh();
+    if (first && password !== f.password2.value) return toast('As duas senhas não estão iguais.', { bad: true });
+    const button = f.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      const me = await api(first ? '/api/register' : '/api/login', {
+        method: 'POST', public: true, body: JSON.stringify({ name, floor, password }),
+      });
+      state.me = { name: me.name, floor: me.floor, token: me.token };
+      localStorage.setItem(STORE_KEY, JSON.stringify(state.me));
+      localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: me.name, floor: me.floor }));
+      toast(`<span class="ball"></span>Boas-vindas à quadra, <b>${esc(me.name.split(' ')[0])}</b>!`);
+      refresh();
+    } catch (err) {
+      button.disabled = false;
+      toast(esc(err.message), { bad: true });
+      localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name, floor }));
+      if (err.status === 409) { state.loginMode = 'login'; renderLogin(); }
+      if (err.status === 404) { state.loginMode = 'first'; renderLogin(); }
+    }
   });
+}
+
+function forgetMe() {
+  if (state.me) localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: state.me.name, floor: state.me.floor }));
+  localStorage.removeItem(STORE_KEY);
+  state.me = null;
 }
 
 function loadLastTyped() {
@@ -657,9 +704,9 @@ function renderMine() {
     <div class="card profile">
       <div class="avatar">${esc(initials(state.me.name))}</div>
       <div style="flex:1;min-width:0"><b>${esc(state.me.name)}</b><div class="muted small">${esc(fmtFloor(state.me.floor))}</div></div>
-      <button class="btn ghost small" type="button" data-logout>Trocar</button>
+      <button class="btn ghost small" type="button" data-logout>Sair</button>
     </div>
-    <p class="muted small" style="margin-top:10px">Se outra pessoa da casa for usar este celular, toque em Trocar e entre com o nome dela.</p>`;
+    <p class="muted small" style="margin-top:10px">Se outra pessoa da casa for usar este celular, toque em Sair e ela entra com o nome e a senha dela.</p>`;
 }
 
 // ----- Regulamento -----
@@ -733,9 +780,9 @@ app.addEventListener('click', (e) => {
   if (t.dataset.edit) { openEdit(Number(t.dataset.edit)); return; }
   if ('bookToday' in t.dataset) { state.tab = 'agenda'; state.day = state.now.day; refresh(); return; }
   if ('logout' in t.dataset) {
-    localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify(state.me));
-    localStorage.removeItem(STORE_KEY);
-    state.me = null;
+    api('/api/logout', { method: 'POST', public: true }).catch(() => {});
+    forgetMe();
+    state.loginMode = 'login';
     render();
     return;
   }

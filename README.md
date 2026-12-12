@@ -11,7 +11,7 @@ Funciona no navegador do celular e do computador, e pode ser instalado na tela d
 - Segunda a sexta: até 2 horas por pessoa no dia.
 - Reserva com até 14 dias de antecedência.
 - Reserva fixa semanal (ex.: toda segunda 19h) por até 12 semanas; cada semana segue as regras acima.
-- Cada pessoa entra com nome e andar. Só quem fez a reserva pode alterar ou cancelar.
+- Cada pessoa cria um acesso com nome, andar e senha. Só quem fez a reserva pode alterar ou cancelar.
 
 Para mudar uma regra, troque o número em `public/rules.js`. O app e o servidor usam o mesmo arquivo.
 
@@ -22,7 +22,7 @@ Para mudar uma regra, troque o número em `public/rules.js`. O app e o servidor 
 - **Banco** (`migrations/`): tabela criada pelo Wrangler.
 - O app atualiza sozinho a cada 15 segundos e quando volta para a tela.
 
-Não tem senha: quem tem o endereço usa o app.
+Senhas (`src/auth.js`): guardadas só como hash PBKDF2 com sal; 5 senhas erradas seguidas travam o cadastro por 10 minutos. A agenda só abre para quem entrou.
 
 ## Rodar no computador
 
