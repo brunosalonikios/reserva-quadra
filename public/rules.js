@@ -109,7 +109,8 @@ export function overlaps(a, b) {
 
 // Confere uma reserva nova contra o regulamento e as reservas que já existem.
 // Devolve null se estiver tudo certo, ou a mensagem explicando o problema.
-export function checkBooking(booking, existing, person, now) {
+// admin: true (bloqueio feito pela administração) não tem limite de horas por dia.
+export function checkBooking(booking, existing, person, now, { admin = false } = {}) {
   const { day, start, end } = booking;
   if (!isDate(day)) return 'Data inválida.';
   if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) return 'Horário inválido.';
@@ -119,14 +120,15 @@ export function checkBooking(booking, existing, person, now) {
   }
   if (day < now.day || (day === now.day && start < now.min)) return 'Esse horário já passou.';
 
-  const max = maxMinutesFor(day);
-  const label = isWeekend(day) ? 'No fim de semana' : 'De segunda a sexta';
-  if (end - start > max) return `${label}, cada pessoa pode reservar no máximo ${fmtDuration(max)} por dia.`;
-
   const clash = existing.find((b) => overlaps(b, booking));
   if (clash) {
     return `Esse horário já é de ${clash.name} (${fmtFloor(clash.floor)}), das ${fmtTime(clash.start)} às ${fmtTime(clash.end)}.`;
   }
+  if (admin) return null;
+
+  const max = maxMinutesFor(day);
+  const label = isWeekend(day) ? 'No fim de semana' : 'De segunda a sexta';
+  if (end - start > max) return `${label}, cada pessoa pode reservar no máximo ${fmtDuration(max)} por dia.`;
 
   const used = existing
     .filter((b) => b.day === day && samePerson(b, person))

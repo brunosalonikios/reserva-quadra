@@ -6,6 +6,7 @@ const ITERATIONS = 100000; // máximo aceito pelo Cloudflare Workers
 const MAX_FAILED = 5; // depois de 5 senhas erradas seguidas,
 const LOCK_MINUTES = 10; // o cadastro fica travado por 10 minutos
 export const MIN_PASSWORD = 4;
+export const ADMIN_FLOOR = 'Administração';
 
 const enc = new TextEncoder();
 const toHex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -45,6 +46,7 @@ async function newSession(env, userId) {
 // Devolve { status, body } para o servidor responder.
 export async function register(env, { name, floor, password }) {
   if (!name || !floor) return { status: 400, body: { error: 'Preencha seu nome e o andar.' } };
+  if (floor.toLowerCase() === ADMIN_FLOOR.toLowerCase()) return { status: 400, body: { error: 'Esse andar não vale. Use o número do seu andar.' } };
   if (password.length < MIN_PASSWORD) return { status: 400, body: { error: `A senha precisa ter pelo menos ${MIN_PASSWORD} caracteres.` } };
   const { salt, hash } = await hashPassword(password);
   const row = await env.DB.prepare(
@@ -54,7 +56,7 @@ export async function register(env, { name, floor, password }) {
   if (!row) {
     return { status: 409, body: { error: 'Já existe um cadastro com esse nome e andar. Toque em "Já tenho senha" para entrar.' } };
   }
-  return { status: 201, body: { token: await newSession(env, row.id), name: row.name, floor: row.floor } };
+  return { status: 201, body: { token: await newSession(env, row.id), name: row.name, floor: row.floor, admin: false } };
 }
 
 export async function login(env, { name, floor, password }) {
@@ -75,16 +77,45 @@ export async function login(env, { name, floor, password }) {
     return wrong;
   }
   await env.DB.prepare('UPDATE users SET failed = 0, locked_until = NULL WHERE id = ?').bind(user.id).run();
-  return { status: 200, body: { token: await newSession(env, user.id), name: user.name, floor: user.floor } };
+  return { status: 200, body: { token: await newSession(env, user.id), name: user.name, floor: user.floor, admin: Boolean(user.is_admin) } };
 }
 
 export async function userFromToken(env, token) {
   if (!/^[0-9a-f]{64}$/.test(token || '')) return null;
   return env.DB.prepare(
-    'SELECT users.id, users.name, users.floor FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token = ?',
+    'SELECT users.id, users.name, users.floor, users.is_admin FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token = ?',
   ).bind(token).first();
 }
 
 export async function logout(env, token) {
   await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token || '').run();
+}
+
+// --- Administração ------------------------------------------------------------------
+
+// O código de administrador fica guardado só como hash ("sal:hash" em ADMIN_CODE_HASH).
+export function normalizeAdminCode(text) {
+  const raw = String(text || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return raw.length === 10 ? `${raw.slice(0, 5)}-${raw.slice(5)}` : raw;
+}
+
+export async function checkAdminCode(env, code) {
+  const [salt, expected] = String(env.ADMIN_CODE_HASH || '').split(':');
+  if (!salt || !expected) return false;
+  const { hash } = await hashPassword(normalizeAdminCode(code), salt);
+  return sameHex(hash, expected);
+}
+
+// Login de administrador: separado do login dos moradores. Cada administrador entra com
+// o próprio nome e a senha de administrador; a conta dele fica com o andar "Administração".
+export async function adminLogin(env, body) {
+  const name = normalizeName(body.name);
+  if (!name) return { status: 400, body: { error: 'Preencha seu nome.' } };
+  if (!(await checkAdminCode(env, body.code))) return { status: 401, body: { error: 'Senha de administrador errada.' } };
+  // A conta de administrador não tem senha própria (salt/hash que nunca conferem).
+  const row = await env.DB.prepare(
+    `INSERT INTO users (person_key, name, floor, salt, hash, is_admin) VALUES (?, ?, ?, '-', '-', 1)
+     ON CONFLICT (person_key) DO UPDATE SET name = excluded.name, is_admin = 1 RETURNING id, name, floor`,
+  ).bind(`adm|${name.toLowerCase()}`, name, ADMIN_FLOOR).first();
+  return { status: 200, body: { token: await newSession(env, row.id), name: row.name, floor: row.floor, admin: true } };
 }
