@@ -3,6 +3,7 @@
 import {
   RULES, MONTHS, WEEKDAYS, WEEKDAYS_SHORT, addDays, seriesDays, checkBooking, fmtDuration, fmtFloor, fmtTime,
   isWeekend, maxMinutesFor, mondayOf, normalizeFloor, normalizeName, nowIn, samePerson, weekdayOf,
+  isAdminName,
 } from './rules.js';
 
 const app = document.getElementById('app');
@@ -265,50 +266,7 @@ function hero(title) {
     </header>`;
 }
 
-function renderAdminLogin() {
-  app.innerHTML = `
-    <section class="login admin-login">
-      <button class="btn ghost small" type="button" data-back style="margin-bottom:16px">← Voltar para a agenda</button>
-      <h1>🛠️ Administração</h1>
-      <p class="lead">Entrada só para a administração do condomínio. No modo administrador você bloqueia horários, cancela ou muda qualquer reserva e apaga a senha de quem esqueceu.</p>
-      <form id="admin-login-form" autocomplete="on">
-        <div class="field">
-          <label for="adm-name">Seu nome</label>
-          <input id="adm-name" name="name" required maxlength="40" autocomplete="username" placeholder="Ex.: Damião">
-        </div>
-        <div class="field">
-          <label for="adm-code">Senha de administrador</label>
-          <input id="adm-code" name="code" type="password" required autocomplete="current-password" autocapitalize="characters">
-        </div>
-        <button class="btn block" type="submit">Entrar no modo administrador</button>
-      </form>
-    </section>`;
-  document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const button = f.querySelector('button[type=submit]');
-    button.disabled = true;
-    try {
-      const me = await api('/api/admin/login', {
-        method: 'POST', public: true, body: JSON.stringify({ name: f.name.value, code: f.code.value }),
-      });
-      state.me = { name: me.name, floor: me.floor, token: me.token, admin: true };
-      localStorage.setItem(STORE_KEY, JSON.stringify(state.me));
-      history.replaceState(null, '', location.pathname);
-      toast(`🛠️ Modo administrador. Olá, <b>${esc(me.name.split(' ')[0])}</b>!`);
-      state.showLogin = false;
-      state.loginMode = 'login';
-      state.tab = 'agenda';
-      await refresh();
-    } catch (err) {
-      button.disabled = false;
-      toast(esc(err.message), { bad: true });
-    }
-  });
-}
-
 function renderLogin() {
-  if (state.loginMode === 'admin') return renderAdminLogin();
   const last = loadLastTyped();
   const first = state.loginMode === 'first';
   app.innerHTML = `
@@ -327,9 +285,9 @@ function renderLogin() {
             <label for="name">Seu nome</label>
             <input id="name" name="name" required maxlength="40" autocomplete="username" placeholder="Ex.: Ana Souza" value="${esc(last.name)}">
           </div>
-          <div class="field">
+          <div class="field" id="floor-field">
             <label for="floor">Andar</label>
-            <input id="floor" name="floor" required maxlength="20" inputmode="text" placeholder="Ex.: 7" value="${esc(last.floor)}">
+            <input id="floor" name="floor" maxlength="20" inputmode="text" placeholder="Ex.: 7" value="${esc(last.floor)}">
           </div>
         </div>
         <div class="field">
@@ -347,6 +305,15 @@ function renderLogin() {
           : 'Primeira vez aqui? Toque em <b>Primeiro acesso</b> para criar sua senha.'}</p>
       </form>
     </section>`;
+  // O administrador entra só com nome e senha: o campo do andar some.
+  const nameInput = document.getElementById('name');
+  const syncFloor = () => {
+    const adm = !first && isAdminName(nameInput.value);
+    document.getElementById('floor-field').hidden = adm;
+    document.querySelector('label[for=password]').textContent = adm ? 'Senha de administrador' : (first ? 'Crie uma senha' : 'Senha');
+  };
+  nameInput.addEventListener('input', syncFloor);
+  syncFloor();
   app.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
     const f = document.getElementById('login-form');
     localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: f.name.value, floor: f.floor.value }));
@@ -359,7 +326,8 @@ function renderLogin() {
     const name = normalizeName(f.name.value);
     const floor = normalizeFloor(f.floor.value);
     const password = f.password.value;
-    if (!name || !floor) return toast('Preencha seu nome e o andar.', { bad: true });
+    const adminLogin = !first && isAdminName(name);
+    if (!name || (!floor && !adminLogin)) return toast('Preencha seu nome e o andar.', { bad: true });
     if (first && password !== f.password2.value) return toast('As duas senhas não estão iguais.', { bad: true });
     const button = f.querySelector('button[type=submit]');
     button.disabled = true;
@@ -370,8 +338,12 @@ function renderLogin() {
       state.me = { name: me.name, floor: me.floor, token: me.token, admin: Boolean(me.admin) };
       syncSubscription();
       localStorage.setItem(STORE_KEY, JSON.stringify(state.me));
-      localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: me.name, floor: me.floor }));
-      toast(`<span class="ball"></span>Boas-vindas à quadra, <b>${esc(me.name.split(' ')[0])}</b>!`);
+      if (me.admin) {
+        toast(`🛠️ Modo administrador. Olá, <b>${esc(me.name)}</b>!`);
+      } else {
+        localStorage.setItem(`${STORE_KEY}.ultima`, JSON.stringify({ name: me.name, floor: me.floor }));
+        toast(`<span class="ball"></span>Boas-vindas à quadra, <b>${esc(me.name.split(' ')[0])}</b>!`);
+      }
       state.showLogin = false;
       const pending = state.pending;
       state.pending = null;
@@ -1073,7 +1045,6 @@ app.addEventListener('click', (e) => {
   if (t.dataset.resetUser) { resetUser(t); return; }
   if ('back' in t.dataset) {
     state.showLogin = false; state.pending = null;
-    if (state.loginMode === 'admin') { state.loginMode = 'login'; history.replaceState(null, '', location.pathname); }
     render();
     return;
   }
@@ -1125,13 +1096,3 @@ document.addEventListener('visibilitychange', () => {
 
 state.day = state.now.day;
 refresh();
-// Entrada escondida da administração: ...workers.dev/#admin
-function checkAdminLink() {
-  if (location.hash === '#admin' && !isAdmin()) {
-    state.loginMode = 'admin';
-    state.showLogin = true;
-    render();
-  }
-}
-window.addEventListener('hashchange', checkAdminLink);
-checkAdminLink();

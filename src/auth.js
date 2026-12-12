@@ -1,12 +1,13 @@
 // Cadastro e entrada com senha. A senha nunca é guardada: só um hash PBKDF2 com sal.
 
-import { normalizeFloor, normalizeName } from '../public/rules.js';
+import { ADMIN_NAME, isAdminName, normalizeFloor, normalizeName } from '../public/rules.js';
 
 const ITERATIONS = 100000; // máximo aceito pelo Cloudflare Workers
 const MAX_FAILED = 5; // depois de 5 senhas erradas seguidas,
 const LOCK_MINUTES = 10; // o cadastro fica travado por 10 minutos
 export const MIN_PASSWORD = 4;
 export const ADMIN_FLOOR = 'Administração';
+const ADMIN_KEY = 'adm|damiao';
 
 const enc = new TextEncoder();
 const toHex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -46,6 +47,7 @@ async function newSession(env, userId) {
 // Devolve { status, body } para o servidor responder.
 export async function register(env, { name, floor, password }) {
   if (!name || !floor) return { status: 400, body: { error: 'Preencha seu nome e o andar.' } };
+  if (isAdminName(name)) return { status: 400, body: { error: 'Esse nome é do administrador. Toque em "Já tenho senha" e entre com a senha de administrador.' } };
   if (floor.toLowerCase() === ADMIN_FLOOR.toLowerCase()) return { status: 400, body: { error: 'Esse andar não vale. Use o número do seu andar.' } };
   if (password.length < MIN_PASSWORD) return { status: 400, body: { error: `A senha precisa ter pelo menos ${MIN_PASSWORD} caracteres.` } };
   const { salt, hash } = await hashPassword(password);
@@ -60,6 +62,7 @@ export async function register(env, { name, floor, password }) {
 }
 
 export async function login(env, { name, floor, password }) {
+  if (isAdminName(name)) return adminLogin(env, password);
   const wrong = { status: 401, body: { error: 'Nome, andar ou senha não conferem.' } };
   if (!name || !floor || !password) return wrong;
   const user = await env.DB.prepare('SELECT * FROM users WHERE person_key = ?').bind(personKey(name, floor)).first();
@@ -106,16 +109,24 @@ export async function checkAdminCode(env, code) {
   return sameHex(hash, expected);
 }
 
-// Login de administrador: separado do login dos moradores. Cada administrador entra com
-// o próprio nome e a senha de administrador; a conta dele fica com o andar "Administração".
-export async function adminLogin(env, body) {
-  const name = normalizeName(body.name);
-  if (!name) return { status: 400, body: { error: 'Preencha seu nome.' } };
-  if (!(await checkAdminCode(env, body.code))) return { status: 401, body: { error: 'Senha de administrador errada.' } };
-  // A conta de administrador não tem senha própria (salt/hash que nunca conferem).
-  const row = await env.DB.prepare(
+// Login do administrador (Damião): é o mesmo formulário dos moradores, mas com o nome
+// "Damião" a senha conferida é a de administrador, e o andar não importa.
+// A conta dele não tem senha própria (salt/hash '-' nunca conferem).
+async function adminLogin(env, code) {
+  await env.DB.prepare(
     `INSERT INTO users (person_key, name, floor, salt, hash, is_admin) VALUES (?, ?, ?, '-', '-', 1)
-     ON CONFLICT (person_key) DO UPDATE SET name = excluded.name, is_admin = 1 RETURNING id, name, floor`,
-  ).bind(`adm|${name.toLowerCase()}`, name, ADMIN_FLOOR).first();
-  return { status: 200, body: { token: await newSession(env, row.id), name: row.name, floor: row.floor, admin: true } };
+     ON CONFLICT (person_key) DO NOTHING`,
+  ).bind(ADMIN_KEY, ADMIN_NAME, ADMIN_FLOOR).run();
+  const user = await env.DB.prepare('SELECT * FROM users WHERE person_key = ?').bind(ADMIN_KEY).first();
+  if (user.locked_until && user.locked_until > new Date().toISOString()) {
+    return { status: 429, body: { error: `Muitas tentativas erradas. Espere ${LOCK_MINUTES} minutos e tente de novo.` } };
+  }
+  if (!(await checkAdminCode(env, code))) {
+    const failed = user.failed + 1;
+    const lock = failed >= MAX_FAILED ? new Date(Date.now() + LOCK_MINUTES * 60000).toISOString() : null;
+    await env.DB.prepare('UPDATE users SET failed = ?, locked_until = ? WHERE id = ?').bind(lock ? 0 : failed, lock, user.id).run();
+    return { status: 401, body: { error: 'Senha de administrador errada.' } };
+  }
+  await env.DB.prepare('UPDATE users SET failed = 0, locked_until = NULL WHERE id = ?').bind(user.id).run();
+  return { status: 200, body: { token: await newSession(env, user.id), name: user.name, floor: user.floor, admin: true } };
 }
